@@ -558,6 +558,26 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
                 )
             else
               const Text('조회 기간에 의뢰가 없습니다.'),
+          ] else if (messages) ...[
+            if (data['nextCursor'] case final String cursor)
+              TextButton(
+                onPressed: _sending
+                    ? null
+                    : () => setState(() {
+                        _before = cursor;
+                        _result = _load();
+                      }),
+                child: const Text('이전 대화'),
+              ),
+            if (items.isEmpty) const Text('조회 결과가 없습니다.'),
+            for (final row in items.reversed)
+              _ChatMessageBubble(
+                body: text(row, 'body'),
+                sentAt: text(row, 'sentAt'),
+                outgoing:
+                    row['sender'] ==
+                    (widget.api is AdminRestBackend ? 'ADMIN' : 'DRIVER'),
+              ),
           ] else ...[
             if (rooms) const Text('새 대화는 기사 관리에서 기사를 선택해 시작할 수 있습니다.'),
             if (items.isEmpty) const Text('조회 결과가 없습니다.'),
@@ -569,13 +589,6 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
                   trailing: Text(text(row, 'unreadCount')),
                   onTap: () =>
                       widget.onThread!(text(row['driver'] as Json, 'driverId')),
-                )
-              else if (messages)
-                ListTile(
-                  title: Text(text(row, 'body')),
-                  subtitle: Text(
-                    '${row['sender'] == 'ADMIN' ? '관리자' : '기사'} · ${text(row, 'sentAt')}',
-                  ),
                 )
               else if (widget.operation == 'driver/offers')
                 Card(
@@ -676,17 +689,6 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
                 ],
               ),
           ],
-          if (messages)
-            if (data['nextCursor'] case final String cursor)
-              TextButton(
-                onPressed: _sending
-                    ? null
-                    : () => setState(() {
-                        _before = cursor;
-                        _result = _load();
-                      }),
-                child: const Text('이전 대화'),
-              ),
           if (messages && data['readOnly'] == true) const Text('읽기 전용 대화입니다.'),
           if (messages && data['readOnly'] != true) ...[
             TextField(
@@ -951,6 +953,82 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
             },
           ),
       ],
+    );
+  }
+}
+
+class _ChatMessageBubble extends StatelessWidget {
+  const _ChatMessageBubble({
+    required this.body,
+    required this.sentAt,
+    required this.outgoing,
+    this.status = '',
+    this.retryButton,
+  });
+
+  final String body;
+  final String sentAt;
+  final bool outgoing;
+  final String status;
+  final Widget? retryButton;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final time = DateTime.tryParse(
+      sentAt,
+    )?.toUtc().add(const Duration(hours: 9));
+    final timestamp = time == null
+        ? ''
+        : '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+    return Semantics(
+      label: outgoing ? '내가 보낸 메시지' : '받은 메시지',
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: LayoutBuilder(
+          builder: (context, constraints) => Align(
+            alignment: outgoing ? Alignment.centerRight : Alignment.centerLeft,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.8),
+              child: Column(
+                crossAxisAlignment: outgoing
+                    ? CrossAxisAlignment.end
+                    : CrossAxisAlignment.start,
+                children: [
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: outgoing
+                          ? colors.primaryContainer
+                          : colors.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      child: Text(
+                        body,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: outgoing
+                              ? colors.onPrimaryContainer
+                              : colors.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (timestamp.isNotEmpty)
+                    Text(timestamp, style: theme.textTheme.bodySmall),
+                  if (status.isNotEmpty)
+                    Text(status, style: theme.textTheme.bodySmall),
+                  if (retryButton != null) retryButton!,
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

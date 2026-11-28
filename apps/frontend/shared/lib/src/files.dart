@@ -32,8 +32,45 @@ extension PlatformScreens on _WorkflowShellState {
       return _ConnectedWorkflow(key: ValueKey(id), api: api, operation: admin && id.isEmpty ? 'chat/rooms' : 'chat/messages', threadId: id, reload: connectedReload, onThread: (driverId) => go('chat', item: driverId));
     }
     if(admin&&id.isEmpty)return stack([TextField(decoration:const InputDecoration(labelText:'기사명 검색'),onChanged:(v)=>refresh(()=>search=v)),for(final d in s.drivers.where((d)=>text(d,'name').contains(search)))menu('${text(d,'name')} · ${text(d,'status')}','chat',item:text(d,'id')),if(s.drivers.isEmpty)empty('대화할 기사가 없습니다.')]);
-    final readOnly=admin&&s.find(s.drivers,id)['status']!='활성';final list=admin?records((s.data['threads'] as Json)[id]):s.messages;
-    return form([if(readOnly)notice('비활성·탈퇴 기사의 과거 대화는 읽기 전용입니다.'),for(final m in list)box([small('${text(m,'from')} · ${text(m,'at')}'),Text(text(m,'text')),small(text(m,'status')),if(m['status']=='전송 실패'&&!readOnly)button('재전송',()=>command('chat/retry',{'threadId':id,'messageId':text(m,'id')},()=>s.retryMessage(id,text(m,'id'))),secondary:true)]),if(list.isEmpty)empty('대화 내역이 없습니다.'),if(!readOnly)...<Widget>[field('message','메시지',lines:true),button('전송',()async{if(!(formKey.currentState?.validate()??false))return;const fail=false;if(await command('chat/send',{'threadId':id,'text':value('message')},()=>s.sendMessage(id,value('message'),fail:fail))){controller('message').clear();message('저장했습니다.');}})]]);
+    final readOnly = admin && s.find(s.drivers, id)['status'] != '활성';
+    final messages = admin ? records((s.data['threads'] as Json)[id]) : s.messages;
+    return form([
+      if (readOnly) notice('비활성·탈퇴 기사의 과거 대화는 읽기 전용입니다.'),
+      for (final row in messages)
+        _ChatMessageBubble(
+          body: text(row, 'text'),
+          sentAt: text(row, 'at'),
+          outgoing: row['from'] == widget.role.name,
+          status: text(row, 'status'),
+          retryButton: !readOnly && row['status'] == '전송 실패'
+              ? button(
+                  '재전송',
+                  () => command(
+                    'chat/retry',
+                    {'threadId': id, 'messageId': text(row, 'id')},
+                    () => s.retryMessage(id, text(row, 'id')),
+                  ),
+                  secondary: true,
+                )
+              : null,
+        ),
+      if (messages.isEmpty) empty('대화 내역이 없습니다.'),
+      if (!readOnly) ...[
+        field('message', '메시지', lines: true),
+        button('전송', () async {
+          if (!(formKey.currentState?.validate() ?? false)) return;
+          final body = value('message');
+          if (await command(
+            'chat/send',
+            {'threadId': id, 'text': body},
+            () => s.sendMessage(id, body),
+          )) {
+            controller('message').clear();
+            message('저장했습니다.');
+          }
+        }),
+      ],
+    ]);
   }
   Widget exportScreen()=>stack([notice('현재 조회 조건에 해당하는 의뢰 ${filteredAdmin().length}건을 내보냅니다.'),dropdown('format','파일 형식',['CSV','XLSX'],initial:'CSV'),button('내보내기',()=>platformTask(()async{final rows=<List<String>>[['의뢰번호','고객명','연락처','주소','작업유형','상태','등록일'],for(final j in filteredAdmin())[for(final key in ['id','customer','phone','address','type','status','created'])text(j,key)]];final excel=value('format')=='XLSX';final bytes=excel?xlsxBytes(rows):Uint8List.fromList(utf8.encode('\uFEFF'+rows.map((r)=>r.map((v)=>'"${(RegExp(r'^[=+@-]').hasMatch(v)?"'$v":v).replaceAll('"','""')}"').join(',')).join('\r\n')));final name='올체크-의뢰목록.${excel?'xlsx':'csv'}';final mime=excel?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'text/csv';if(!kIsWeb&&defaultTargetPlatform==TargetPlatform.android){await _native.invokeMethod<void>('saveFile',{'name':name,'mime':mime,'bytes':bytes});}else{final box=context.findRenderObject() as RenderBox?;await SharePlus.instance.share(ShareParams(files:[XFile.fromData(bytes,mimeType:mime)],fileNameOverrides:[name],sharePositionOrigin:box==null?null:box.localToGlobal(Offset.zero)&box.size));}}))]);
 }

@@ -856,7 +856,11 @@ void main() {
                 'msg_2' => messages([message(3, '첫 누락 메시지')], next: 'msg_3'),
                 'msg_3' => messages([
                   message(3, '첫 누락 메시지'),
-                  message(4, '최신 메시지'),
+                  {
+                    ...message(4, '최신 메시지'),
+                    'sender': 'ADMIN',
+                    'sentAt': '2026-11-27T15:05:30Z',
+                  },
                 ]),
                 'msg_4' => messages([]),
                 _ => throw StateError('Unexpected cursor $cursor'),
@@ -906,7 +910,70 @@ void main() {
     expect(find.text('최신 메시지'), findsOneWidget);
     expect(find.text('첫 누락 메시지'), findsOneWidget);
     expect(find.text('도착 예정입니다'), findsOneWidget);
+    final first = tester.getCenter(find.text('도착 예정입니다'));
+    final recovered = tester.getCenter(find.text('첫 누락 메시지'));
+    final latest = tester.getCenter(find.text('최신 메시지'));
+    expect(first.dy, lessThan(recovered.dy));
+    expect(recovered.dy, lessThan(latest.dy));
+    expect(first.dx, lessThan(latest.dx));
+    expect(find.text('00:05'), findsOneWidget);
+    expect(find.textContaining('2026-11-27T'), findsNothing);
     expect(reads.last, {'lastReadMessageId': 'msg_4'});
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('driver chat aligns own messages right and displays Seoul time', (
+    tester,
+  ) async {
+    final messages = [
+      {
+        'messageId': 'msg_2',
+        'sender': 'DRIVER',
+        'body': '기사 메시지',
+        'sentAt': '2026-11-28T00:09:30+09:00',
+      },
+      {
+        'messageId': 'msg_1',
+        'sender': 'ADMIN',
+        'body': '관리자 메시지',
+        'sentAt': '2026-11-27T14:55:30Z',
+      },
+    ];
+    final backend = DriverOnboardingBackend(
+      'https://api.example.com',
+      client: MockClient((request) async {
+        switch (request.url.path) {
+          case '/api/v1/auth/sessions/kakao':
+            return kakaoTokens();
+          case '/api/v1/drivers/me/registration':
+            return jsonResponse(registration('ACTIVATED'));
+          case '/api/v1/drivers/me/availability':
+            return jsonResponse({'availability': 'UNAVAILABLE'});
+          case '/api/v1/drivers/me/chat/messages':
+            return jsonResponse({
+              'items': request.url.queryParameters.containsKey('after')
+                  ? []
+                  : messages,
+              'readOnly': false,
+            });
+          case '/api/v1/drivers/me/chat/read':
+            expect(jsonDecode(request.body), {'lastReadMessageId': 'msg_2'});
+            return jsonResponse({'lastReadMessageId': 'msg_2'});
+        }
+        throw StateError('Unexpected ${request.method} ${request.url}');
+      }),
+    );
+    addTearDown(backend.close);
+    await signInDriver(tester, backend);
+    await tapText(tester, '문의');
+
+    final incoming = tester.getCenter(find.text('관리자 메시지'));
+    final outgoing = tester.getCenter(find.text('기사 메시지'));
+    expect(incoming.dy, lessThan(outgoing.dy));
+    expect(incoming.dx, lessThan(outgoing.dx));
+    expect(find.text('23:55'), findsOneWidget);
+    expect(find.text('00:09'), findsOneWidget);
+    expect(find.textContaining('2026-'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
