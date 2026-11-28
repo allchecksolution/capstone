@@ -139,6 +139,16 @@ class DriverOnboardingBackend implements FrontendBackend, ChatConnection {
         }
       case 'workflow/state':
         return {'state': await _fetchState(generation)};
+      case 'drivers/withdraw':
+        return _session._request(
+          operation,
+          {
+            'expectedVersion': data['expectedVersion'],
+            'confirmed': data['confirmed'],
+          },
+          path: 'drivers/me/withdrawal',
+          headers: {'Idempotency-Key': data['requestId'] as String},
+        );
       case 'drivers/business-check':
         final result = await _session._request(operation, {
           'businessRegistrationNumber': data['businessNumber'],

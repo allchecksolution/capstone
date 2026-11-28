@@ -131,10 +131,21 @@ extension BackendScreens on _WorkflowShellState {
     catch(e){failure(e);}finally{if(mounted){refresh(()=>busy=false);drainPending();}}
   }
 
-  Future<void> closeSession({bool deviceDetached=false})async{
+  Future<void> closeSession({
+    bool deviceDetached = false,
+    bool unregisterDevice = true,
+  }) async {
     stateVersion++;signedIn=false;kakaoIdentity=null;pendingAlert=null;
-    await stopLocationUpdates();
-    if(!deviceDetached){try{await detachDevice();}catch(_){}}
+    try {
+      await stopLocationUpdates();
+    } catch (_) {
+      // Finish clearing authentication if the native location stream fails to stop.
+    }
+    if (!deviceDetached) {
+      try {
+        await detachDevice(unregisterFromServer: unregisterDevice);
+      } catch (_) {}
+    }
     widget.backend?.clearSession();alerts.clear();seenAlerts.clear();retryKeys.clear();
     await s.change((){final names=Map<String,dynamic>.from(s.displayNames);s.data=AppStore.empty(widget.role);s.data['displayNames']=names;});
     s.transientSession=false;
@@ -229,12 +240,15 @@ extension BackendScreens on _WorkflowShellState {
     }
   }
 
-  Future<void> detachDevice()async{
+  Future<void> detachDevice({bool unregisterFromServer = true})async{
     detachingDevice=true;
     queuedDeviceToken=null;
     try{
       await deviceRegistration;
-      if(!developmentSession&&(deviceToken!=null || (restWorkflow && appPush!=null && signedIn))&&widget.backend!=null){
+      if (unregisterFromServer &&
+          !developmentSession &&
+          (deviceToken != null || (restWorkflow && appPush != null && signedIn)) &&
+          widget.backend != null) {
         await api.call('devices/unregister',{if(restWorkflow)'installationId':await installationId(),'token':deviceToken});
       }
     } finally {

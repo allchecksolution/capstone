@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 http.Response jsonResponse(Object body, [int status = 200]) => http.Response(
   jsonEncode(body),
@@ -87,11 +88,39 @@ Map<String, dynamic> work({String? phone = '010-1234-5678'}) => {
 };
 
 class DeviceLogin implements DriverAuth {
+  int signOuts = 0;
+
   @override
   Future<KakaoIdentity?> signIn() async =>
       const KakaoIdentity(userId: 'test', accessToken: 'provider-token');
   @override
-  Future<void> signOut() async {}
+  Future<void> signOut() async {
+    signOuts++;
+  }
+}
+
+class WithdrawalPush implements AppPush {
+  int deletions = 0;
+
+  @override
+  Stream<AppAlert> get received => const Stream.empty();
+  @override
+  Stream<AppAlert> get opened => const Stream.empty();
+  @override
+  Stream<String> get tokens => const Stream.empty();
+  @override
+  Future<AppAlert?> start() async => null;
+  @override
+  Future<String> requestPermission() async => 'authorized';
+  @override
+  Future<String?> token() async => 'device-token';
+  @override
+  Future<void> deleteToken() async {
+    deletions++;
+  }
+
+  @override
+  Future<void> dispose() async {}
 }
 
 Future<void> tapText(WidgetTester tester, String text) async {
@@ -106,13 +135,20 @@ Future<void> tapText(WidgetTester tester, String text) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> signInDriver(WidgetTester tester, FrontendBackend backend) async {
+Future<void> signInDriver(
+  WidgetTester tester,
+  FrontendBackend backend, {
+  AppStore? store,
+  DriverAuth? auth,
+  AppPush? push,
+}) async {
   await tester.pumpWidget(
     AllcheckApp(
       role: AppRole.driver,
-      store: AppStore(AppRole.driver),
+      store: store ?? AppStore(AppRole.driver),
       backend: backend,
-      driverAuth: DeviceLogin(),
+      driverAuth: auth ?? DeviceLogin(),
+      push: push,
     ),
   );
   await tapText(tester, '카카오 로그인');
@@ -135,6 +171,212 @@ Future<void> signInAdmin(WidgetTester tester, FrontendBackend backend) async {
 }
 
 void main() {
+  testWidgets(
+    'withdraws the driver only after confirmation and clears the session',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = AppStore(AppRole.driver);
+      final auth = DeviceLogin();
+      final push = WithdrawalPush();
+      final requests = <http.Request>[];
+      var withdrawn = false;
+      final backend = DriverOnboardingBackend(
+        'https://api.example.com',
+        client: MockClient((request) async {
+          requests.add(request);
+          final path = request.url.path;
+          if (path.startsWith('/api/v1/push-devices/')) return jsonResponse({});
+          if (path == '/api/v1/drivers/me/withdrawal') {
+            withdrawn = true;
+            return jsonResponse({
+              'driverId': 101,
+              'accountStatus': 'WITHDRAWN',
+              'withdrawnAt': '2026-11-28T01:00:00Z',
+            });
+          }
+          return switch (path) {
+            '/api/v1/auth/sessions/kakao' =>
+              withdrawn
+                  ? jsonResponse({'code': 'ACCOUNT_DISABLED'}, 403)
+                  : kakaoTokens(),
+            '/api/v1/drivers/me/registration' => jsonResponse(
+              registration('ACTIVATED'),
+            ),
+            '/api/v1/drivers/me/availability' => jsonResponse({
+              'availability': 'UNAVAILABLE',
+            }),
+            _ => throw StateError('Unexpected request ${request.method} $path'),
+          };
+        }),
+      );
+      addTearDown(backend.close);
+      await signInDriver(tester, backend, store: store, auth: auth, push: push);
+      await tapText(tester, '더보기');
+      await tapText(tester, '회원 탈퇴');
+      await tapText(tester, '회원 탈퇴');
+      await tapText(tester, '취소');
+      expect(
+        requests.where((r) => r.url.path.endsWith('/withdrawal')),
+        isEmpty,
+      );
+      expect(auth.signOuts, 0);
+
+      await tapText(tester, '회원 탈퇴');
+      await tapText(tester, '확인');
+
+      final request = requests.singleWhere(
+        (r) => r.url.path.endsWith('/withdrawal'),
+      );
+      expect(request.url.path, '/api/v1/drivers/me/withdrawal');
+      expect(request.method, 'POST');
+      expect(request.headers['Authorization'], 'Bearer driver-token');
+      expect(request.headers['Idempotency-Key'], isNotEmpty);
+      expect(jsonDecode(request.body), {
+        'expectedVersion': 2,
+        'confirmed': true,
+      });
+      expect(store.account, isNull);
+      expect(auth.signOuts, 1);
+      expect(push.deletions, 1);
+      expect(
+        requests
+            .where((r) => r.url.path.startsWith('/api/v1/push-devices/'))
+            .map((r) => r.method),
+        ['PUT'],
+      );
+      expect(requests.where((r) => r.url.path.endsWith('/logout')), isEmpty);
+      expect(find.text('회원 탈퇴가 완료되었습니다.'), findsOneWidget);
+      expect(find.byIcon(Icons.chevron_left), findsNothing);
+      expect(find.text('카카오 로그인'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 5));
+      await tapText(tester, '카카오 로그인');
+      await tapText(tester, '계속');
+      expect(find.textContaining('비활성화된 계정'), findsOneWidget);
+      expect(store.account, isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'an unfinished server work blocks withdrawal and links to its list',
+    (tester) async {
+      final store = AppStore(AppRole.driver);
+      final auth = DeviceLogin();
+      final backend = DriverOnboardingBackend(
+        'https://api.example.com',
+        client: MockClient(
+          (request) async => switch (request.url.path) {
+            '/api/v1/auth/sessions/kakao' => kakaoTokens(),
+            '/api/v1/drivers/me/registration' => jsonResponse(
+              registration('ACTIVATED'),
+            ),
+            '/api/v1/drivers/me/availability' => jsonResponse({
+              'availability': 'UNAVAILABLE',
+            }),
+            '/api/v1/drivers/me/withdrawal' => jsonResponse({
+              'code': 'WITHDRAWAL_BLOCKED_ACTIVE_WORK',
+            }, 409),
+            '/api/v1/drivers/me/works' => jsonResponse({
+              'items': [work()],
+            }),
+            _ => throw StateError('Unexpected request ${request.url.path}'),
+          },
+        ),
+      );
+      addTearDown(backend.close);
+      await signInDriver(tester, backend, store: store, auth: auth);
+      expect(store.jobs, isEmpty);
+      await tapText(tester, '더보기');
+      await tapText(tester, '회원 탈퇴');
+      await tapText(tester, '회원 탈퇴');
+      await tapText(tester, '확인');
+
+      expect(find.text('진행 중인 작업이 있어 탈퇴할 수 없습니다.'), findsOneWidget);
+      expect(store.account?['status'], '활성');
+      expect(auth.signOuts, 0);
+      await tapText(tester, '내 작업 확인');
+      expect(find.text('서울 강남구 테스트로 1'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'withdrawal refreshes stale versions and keeps the key on an uncertain retry',
+    (tester) async {
+      final store = AppStore(AppRole.driver);
+      final auth = DeviceLogin();
+      final attempts = <http.Request>[];
+      var version = 2;
+      final backend = DriverOnboardingBackend(
+        'https://api.example.com',
+        client: MockClient((request) async {
+          switch (request.url.path) {
+            case '/api/v1/auth/sessions/kakao':
+              return kakaoTokens();
+            case '/api/v1/drivers/me/registration':
+              return jsonResponse({
+                ...registration('ACTIVATED'),
+                'version': version,
+              });
+            case '/api/v1/drivers/me/availability':
+              return jsonResponse({'availability': 'UNAVAILABLE'});
+            case '/api/v1/drivers/me/withdrawal':
+              attempts.add(request);
+              if (attempts.length == 1) {
+                version++;
+                return jsonResponse({'code': 'VERSION_CONFLICT'}, 409);
+              }
+              if (attempts.length == 2) {
+                throw http.ClientException('connection lost');
+              }
+              if (attempts.length == 3) {
+                return jsonResponse({'code': 'OPERATION_IN_PROGRESS'}, 409);
+              }
+              return jsonResponse({}, 401);
+            case '/api/v1/auth/tokens/refresh':
+              return jsonResponse({'code': 'REFRESH_TOKEN_INVALID'}, 401);
+            default:
+              throw StateError('Unexpected request ${request.url.path}');
+          }
+        }),
+      );
+      addTearDown(backend.close);
+      await signInDriver(tester, backend, store: store, auth: auth);
+      await tapText(tester, '더보기');
+      await tapText(tester, '회원 탈퇴');
+
+      for (var attempt = 0; attempt < 4; attempt++) {
+        await tapText(tester, '회원 탈퇴');
+        await tapText(tester, '확인');
+        expect(attempts.length, attempt + 1);
+        if (attempt < 3) {
+          expect(store.account?['version'], 3);
+          expect(auth.signOuts, 0);
+        }
+        if (attempt == 0) {
+          expect(find.text('최신 가입 정보를 확인한 뒤 탈퇴를 다시 확인해 주세요.'), findsOneWidget);
+        }
+      }
+
+      expect(attempts.map((r) => jsonDecode(r.body)['expectedVersion']), [
+        2,
+        3,
+        3,
+        3,
+      ]);
+      final keys = attempts.map((r) => r.headers['Idempotency-Key']).toList();
+      expect(keys.first, isNot(keys[1]));
+      expect(keys.skip(1).toSet(), {keys[1]});
+      expect(find.text('카카오 로그인'), findsOneWidget);
+      expect(find.text('회원 탈퇴가 완료되었습니다.'), findsNothing);
+      expect(find.text('인증이 만료되었습니다. 다시 로그인해 주세요.'), findsOneWidget);
+      expect(store.account, isNull);
+      expect(auth.signOuts, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('offer detail acknowledges delivery and opens accepted work', (
     tester,
   ) async {
