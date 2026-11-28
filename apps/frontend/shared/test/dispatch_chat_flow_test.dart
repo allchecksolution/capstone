@@ -721,7 +721,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('work list reloads after statistics and on app bar refresh', (
+  testWidgets('admin navigation shows page titles and reloads the work list', (
     tester,
   ) async {
     var requestLoads = 0;
@@ -771,16 +771,39 @@ void main() {
     );
     addTearDown(backend.close);
     await signInAdmin(tester, backend);
+    final appBar = find.byType(AppBar);
+    expect(
+      find.descendant(of: appBar, matching: find.text('홈')),
+      findsOneWidget,
+    );
     await tapText(tester, '최근 30일 작업 통계');
+    expect(
+      find.descendant(of: appBar, matching: find.text('작업 통계')),
+      findsOneWidget,
+    );
     expect(find.text('최근 30일 작업 통계 · 한국시간'), findsOneWidget);
     await tester.tap(find.text('작업목록').last);
     await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: appBar, matching: find.text('작업목록')),
+      findsOneWidget,
+    );
     expect(find.text('서울 강남구 테스트로 1'), findsOneWidget);
     expect(find.text('조회 결과가 없습니다.'), findsNothing);
     expect(requestLoads, 1);
     await tester.tap(find.byTooltip('새로고침'));
     await tester.pumpAndSettle();
     expect(requestLoads, 2);
+    final homeTab = find.descendant(
+      of: find.byType(NavigationBar),
+      matching: find.text('홈'),
+    );
+    await tester.tap(homeTab);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: appBar, matching: find.text('홈')),
+      findsOneWidget,
+    );
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
