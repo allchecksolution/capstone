@@ -438,6 +438,7 @@ void main() {
     'work photos use only the signed headers and verified IDs in the report',
     () async {
       final calls = <String>[];
+      var storageAvailable = false;
       final backend = DriverOnboardingBackend(
         'https://api.example.com',
         client: MockClient((r) async {
@@ -460,6 +461,9 @@ void main() {
                 'checksum',
               });
               expect(base64Decode(body['checksum']['value']).length, 32);
+              if (!storageAvailable) {
+                return jsonResponse({'code': 'PHOTO_STORAGE_UNAVAILABLE'}, 503);
+              }
               return jsonResponse({
                 'workId': 'work_1',
                 'phase': 'BEFORE',
@@ -493,14 +497,26 @@ void main() {
       );
       addTearDown(backend.close);
       await backend.call('auth/kakao', {'accessToken': 'kakao'});
-      final photo = await backend.call('work/photo', {
+      final photoRequest = <String, dynamic>{
         'workId': 'work_1',
         'requestId': 'reserve',
         'bytes': [255, 216, 255],
         'contentType': 'image/jpeg',
         'phase': 'BEFORE',
         'filename': 'before.jpg',
-      });
+      };
+      await expectLater(
+        backend.call('work/photo', photoRequest),
+        throwsA(
+          isA<ServiceFailure>().having(
+            (error) => error.message,
+            'message',
+            '작업 사진 저장소에 연결할 수 없습니다. 잠시 후 사진을 다시 추가해 주세요.',
+          ),
+        ),
+      );
+      storageAvailable = true;
+      final photo = await backend.call('work/photo', photoRequest);
       await backend.call('work/submit', {
         'workId': 'work_1',
         'requestId': 'submit',
