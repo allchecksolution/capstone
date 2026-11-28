@@ -1,7 +1,9 @@
 import 'dart:convert';
 
 import 'package:allcheck_ui/allcheck_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -976,4 +978,65 @@ void main() {
     expect(find.textContaining('2026-'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  for (final usability in ['VALID', 'STALE']) {
+    testWidgets(
+      'driver location uses Android provider and handles $usability',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        for (final channel in const [
+          MethodChannel('flutter.baseflow.com/geolocator'),
+          MethodChannel('flutter.baseflow.com/geolocator_android'),
+        ]) {
+          messenger.setMockMethodCallHandler(channel, (call) async {
+            switch (call.method) {
+              case 'isLocationServiceEnabled':
+                return true;
+              case 'checkPermission':
+                return 2;
+              case 'getCurrentPosition':
+                expect(call.arguments['forceLocationManager'], isTrue);
+                return {'latitude': 37.5, 'longitude': 127.0, 'accuracy': 10.0};
+            }
+            throw StateError('Unexpected location method ${call.method}');
+          });
+          addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        }
+        final backend = DriverOnboardingBackend(
+          'https://api.example.com',
+          client: MockClient((request) async {
+            switch (request.url.path) {
+              case '/api/v1/auth/sessions/kakao':
+                return kakaoTokens();
+              case '/api/v1/drivers/me/registration':
+                return jsonResponse(registration('ACTIVATED'));
+              case '/api/v1/drivers/me/availability':
+                return jsonResponse({'availability': 'UNAVAILABLE'});
+              case '/api/v1/drivers/me/location':
+                expect(request.method, 'PUT');
+                return jsonResponse({'locationUsability': usability});
+            }
+            throw StateError('Unexpected ${request.method} ${request.url}');
+          }),
+        );
+        addTearDown(backend.close);
+        await signInDriver(tester, backend);
+        await tapText(tester, '위치 권한 요청 · 현재 위치 확인');
+        if (usability == 'VALID') {
+          expect(find.textContaining('갱신됨 · '), findsOneWidget);
+          expect(find.text('현재 위치를 확인했습니다.'), findsOneWidget);
+        } else {
+          expect(find.textContaining('갱신됨 · '), findsNothing);
+          expect(
+            find.textContaining('서버에서 유효한 위치를 확인하지 못했습니다.'),
+            findsOneWidget,
+          );
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 }

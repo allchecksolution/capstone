@@ -1,6 +1,19 @@
 part of '../allcheck_ui.dart';
 
 extension LocationScreens on _WorkflowShellState {
+  LocationSettings _currentLocationSettings() {
+    const accuracy = LocationAccuracy.medium;
+    const timeLimit = Duration(seconds: 15);
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      return AndroidSettings(
+        accuracy: accuracy,
+        timeLimit: timeLimit,
+        forceLocationManager: true,
+      );
+    }
+    return const LocationSettings(accuracy: accuracy, timeLimit: timeLimit);
+  }
+
   Future<void> locationPermission()async{
     if(!await Geolocator.isLocationServiceEnabled())throw StateError('기기의 위치 서비스를 켜주세요.');
     var permission=await Geolocator.checkPermission();
@@ -12,9 +25,17 @@ extension LocationScreens on _WorkflowShellState {
     if(!mounted||!signedIn||admin||s.account?['status']!='활성')return;
     final age=DateTime.now().difference(position.timestamp).inSeconds;
     if(age<0||age>120)throw StateError('위치가 오래되었습니다. 다시 확인해 주세요.');
-    if(!developmentSession)await api.call('drivers/location',{
-      'latitude':position.latitude,'longitude':position.longitude,
-      'accuracy':position.accuracy,'recordedAt':position.timestamp.toUtc().toIso8601String()});
+    if (!developmentSession) {
+      final result = await api.call('drivers/location', {
+        'latitude': position.latitude,
+        'longitude': position.longitude,
+        'accuracy': position.accuracy,
+        'recordedAt': position.timestamp.toUtc().toIso8601String(),
+      });
+      if (result['locationUsability'] != 'VALID') {
+        throw StateError('서버에서 유효한 위치를 확인하지 못했습니다. 위치를 다시 확인해 주세요.');
+      }
+    }
     lastLocationSentAt=DateTime.now();
     if(mounted)await s.change(()=>s.data['location']='갱신됨 · ${position.timestamp.toLocal().toString().substring(11,19)}');
     if(mounted)refresh(()=>locationError='');
@@ -32,7 +53,9 @@ extension LocationScreens on _WorkflowShellState {
     if(sendingLocation||!signedIn||s.data['availability']!='대기')return;
     sendingLocation=true;
     try{
-      final position=await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.medium,timeLimit:Duration(seconds:15)));
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: _currentLocationSettings(),
+      );
       await sendPosition(position);
     }catch(e){
       if(e is ServiceFailure&&e.status==401){failure(e);return;}
@@ -62,6 +85,7 @@ extension LocationScreens on _WorkflowShellState {
       LocationSettings settings=const LocationSettings(accuracy:LocationAccuracy.medium,distanceFilter:50);
       if(!kIsWeb&&defaultTargetPlatform==TargetPlatform.android){
         settings=AndroidSettings(accuracy:LocationAccuracy.medium,distanceFilter:50,
+          forceLocationManager:true,
           intervalDuration:const Duration(seconds:30),
           foregroundNotificationConfig:const ForegroundNotificationConfig(
             notificationTitle:'기사앱',notificationText:'대기 중 배차를 위해 위치를 갱신하고 있습니다.',enableWakeLock:false));
@@ -83,7 +107,9 @@ extension LocationScreens on _WorkflowShellState {
         });
         await sendCurrentPosition();
       }
-      if(!quiet)message('위치 갱신을 시작했습니다. 휴식 또는 로그아웃 시 중단됩니다.');
+      if (!quiet && locationError.isEmpty) {
+        message('위치 갱신을 시작했습니다. 휴식 또는 로그아웃 시 중단됩니다.');
+      }
     }
     if(quiet){try{await start();}catch(_){if(mounted)refresh(()=>locationError='위치 갱신을 시작하지 못했습니다. 위치 권한을 확인해 주세요.');}return;}
     await platformTask(start);

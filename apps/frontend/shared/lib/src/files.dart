@@ -2,7 +2,14 @@ part of '../allcheck_ui.dart';
 const _native=MethodChannel('allcheck/platform');
 extension PlatformScreens on _WorkflowShellState {
   Future<void> platformTask(Future<void> Function() task)async{if(busy)return;refresh(()=>busy=true);try{await task();}catch(e){message(e.toString().replaceFirst('Bad state: ',''));}finally{if(mounted)refresh(()=>busy=false);}}
-  Future<void> requestLocation()=>platformTask(()async{await locationPermission();final position=await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.medium,timeLimit:Duration(seconds:15)));await sendPosition(position);message('현재 위치를 확인했습니다.');});
+  Future<void> requestLocation() => platformTask(() async {
+    await locationPermission();
+    final position = await Geolocator.getCurrentPosition(
+      locationSettings: _currentLocationSettings(),
+    );
+    await sendPosition(position);
+    message('현재 위치를 확인했습니다.');
+  });
   Widget photoThumbnails(List<Json> photos)=>photos.isEmpty?small('등록된 사진이 없습니다.'):Wrap(spacing:8,runSpacing:8,children:photos.map((p){try{if(p['url']!=null&&Uri.tryParse(text(p,'url'))?.scheme=='https')return Image.network(text(p,'url'),width:120,height:90,fit:BoxFit.cover,errorBuilder:(c,e,st)=>const Icon(Icons.broken_image_outlined));return Image.memory(base64Decode(text(p,'base64')),width:120,height:90,fit:BoxFit.cover,errorBuilder:(c,e,st)=>const SizedBox(width:120,height:90,child:Icon(Icons.broken_image_outlined)));}catch(_){return const Icon(Icons.broken_image_outlined);}}).toList());
   Widget photoSection(String key,Json report,{bool editable=true,VoidCallback? beforePick}){report.putIfAbsent(key,()=> <Json>[]);final photos=records(report[key]);return stack([heading('${key=='before'?'작업 전':'작업 후'} 사진 *'),photoThumbnails(photos),if(editable)...<Widget>[Wrap(spacing:8,children:[for(var i=0;i<photos.length;i++)TextButton(onPressed:()=>refresh(()=>photos.removeAt(i)),child:Text('${i+1}번 사진 삭제'))]),button('＋ 사진 추가하기',()=>platformTask(()async{beforePick?.call();const types=XTypeGroup(label:'사진',extensions:['jpg','jpeg','png','webp'],mimeTypes:['image/jpeg','image/png','image/webp'],uniformTypeIdentifiers:['public.jpeg','public.png','org.webmproject.webp']);final files=await openFiles(acceptedTypeGroups:const [types]);if(files.length+photos.length>3)throw StateError('항목당 사진은 3장까지 선택할 수 있습니다.');final loaded=<Json>[];for(final file in files){final bytes=await file.readAsBytes();if(bytes.length>3*1024*1024)throw StateError('사진은 장당 3MB 이하로 선택해 주세요.');loaded.add(<String,dynamic>{'name':file.name,'base64':base64Encode(bytes)});}if(mounted)refresh(()=>photos.addAll(loaded));}),secondary:true)]]);}
   Widget genericSettings(){if(admin){if(id=='account')return box([heading('내 계정'),kv('아이디',adminName),]);return notificationSettings();}
