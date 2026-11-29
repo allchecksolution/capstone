@@ -34,6 +34,7 @@ String _joinRegistrationAddress(String base, String detail) =>
 
 Json _registrationProfile(Json fields) {
   final profile = {...fields};
+  profile['vehicle'] = _normalizeVehicleNumber(text(profile, 'vehicle'));
   for (final entry in _registrationAddressDetails.entries) {
     profile[entry.value] = _joinRegistrationAddress(
       text(profile, entry.value),
@@ -51,26 +52,25 @@ const _registrationNumericFields = {
   'openedOn',
 };
 
-String _registrationInitialValue(String key, String value) =>
-    _registrationNumericFields.contains(key)
-    ? value.replaceAll(RegExp(r'[^0-9]'), '')
-    : value;
+final _vehicleWhitespace = RegExp(r'\s');
+
+String _normalizeVehicleNumber(String value) =>
+    value.replaceAll(_vehicleWhitespace, '');
+
+String _registrationInitialValue(String key, String value) {
+  if (key == 'vehicle') return _normalizeVehicleNumber(value);
+  if (_registrationNumericFields.contains(key)) {
+    return value.replaceAll(RegExp(r'[^0-9]'), '');
+  }
+  return value;
+}
 
 List<TextInputFormatter> _registrationFormatters(String key) {
   final limit = _registrationLengths[key];
   final numeric = _registrationNumericFields.contains(key);
   return [
-    if (numeric)
-      FilteringTextInputFormatter.digitsOnly,
-    if (_registrationEmail(key))
-      FilteringTextInputFormatter.allow(
-        RegExp(r"[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~@-]"),
-      ),
-    if (_registrationEmail(key))
-      TextInputFormatter.withFunction(
-        (previous, next) =>
-            '@'.allMatches(next.text).length > 1 ? previous : next,
-      ),
+    if (numeric) FilteringTextInputFormatter.digitsOnly,
+    if (key == 'vehicle') FilteringTextInputFormatter.deny(_vehicleWhitespace),
     // Validate the full value so a pasted number cannot change silently.
     if (limit != null && !numeric) LengthLimitingTextInputFormatter(limit),
   ];
@@ -109,13 +109,26 @@ const _emailDomains = [
 ];
 
 extension _RegistrationFields on _WorkflowShellState {
+  Json registrationValues(Iterable<String> keys) => {
+    for (final key in keys)
+      key: _registrationEmail(key) ? _registrationEmailValue(key) : value(key),
+  };
+
+  String _registrationEmailValue(String key) {
+    final local = value(key);
+    final domain = value('${key}Domain');
+    return local.isEmpty && domain.isEmpty ? '' : '$local@$domain';
+  }
+
   Widget registrationField(
     String key,
     String label,
     String initial,
     String hint,
   ) {
-    final email = _registrationEmail(key);
+    if (_registrationEmail(key)) {
+      return _registrationEmailField(key, label, initial);
+    }
     final baseAddressKey = _registrationAddressDetails[key];
     final address = key == 'address' || key == 'companyAddress';
     final addressSearch =
@@ -123,15 +136,13 @@ extension _RegistrationFields on _WorkflowShellState {
         !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS);
-    final input = field(
+    return field(
       key,
       label,
       initial: _registrationInitialValue(key, initial),
       helperText: hint,
       required: baseAddressKey == null,
-      keyboard: email
-          ? TextInputType.emailAddress
-          : _registrationNumericFields.contains(key)
+      keyboard: _registrationNumericFields.contains(key)
           ? TextInputType.number
           : null,
       inputFormatters: _registrationFormatters(key),
@@ -151,41 +162,90 @@ extension _RegistrationFields on _WorkflowShellState {
             )
           : null,
     );
-    if (!email) return input;
-    final emailController = controller(key, initial);
+  }
+
+  Widget _registrationEmailField(String key, String label, String initial) {
+    final at = initial.indexOf('@');
+    final local = at < 0 ? initial : initial.substring(0, at);
+    final domain = at < 0 ? '' : initial.substring(at + 1);
+    final domainKey = '${key}Domain';
+    final localController = controller(key, local);
+    final domainController = controller(domainKey, domain);
+
+    void replace(TextEditingController controller, String text) {
+      controller.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        input,
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: field(
+                key,
+                '$label 아이디',
+                initial: local,
+                keyboard: TextInputType.emailAddress,
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(
+                    RegExp(r"[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~@-]"),
+                  ),
+                  TextInputFormatter.withFunction(
+                    (previous, next) =>
+                        '@'.allMatches(next.text).length > 1 ? previous : next,
+                  ),
+                ],
+                onChanged: (input) {
+                  final separator = input.indexOf('@');
+                  if (separator < 0) return;
+                  replace(localController, input.substring(0, separator));
+                  replace(domainController, input.substring(separator + 1));
+                },
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 16),
+              child: Text('@'),
+            ),
+            Expanded(
+              child: field(
+                domainKey,
+                '$label 도메인',
+                initial: domain,
+                keyboard: TextInputType.emailAddress,
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9.-]')),
+                ],
+                extraValidator: (input) =>
+                    _registrationError(key, '${value(key)}@$input'),
+              ),
+            ),
+          ],
+        ),
         ValueListenableBuilder<TextEditingValue>(
-          valueListenable: emailController,
-          builder: (context, value, _) {
-            final at = value.text.indexOf('@');
-            if (at < 1 || !value.composing.isCollapsed)
+          valueListenable: domainController,
+          builder: (context, domainValue, _) {
+            final prefix = domainValue.text.toLowerCase();
+            if (prefix.isEmpty ||
+                !domainValue.composing.isCollapsed ||
+                _emailDomains.contains(prefix)) {
               return const SizedBox.shrink();
-            final prefix = value.text.substring(at + 1).toLowerCase();
-            final domains = _emailDomains.where(
-              (domain) => domain.startsWith(prefix),
-            );
-            if (_emailDomains.contains(prefix)) return const SizedBox.shrink();
+            }
             return Wrap(
               spacing: 8,
               children: [
-                for (final domain in domains)
-                  if (at + 1 + domain.length <= _registrationLengths[key]!)
-                    ActionChip(
-                      label: Text('@$domain'),
-                      onPressed: () {
-                        final completed =
-                            '${value.text.substring(0, at + 1)}$domain';
-                        emailController.value = TextEditingValue(
-                          text: completed,
-                          selection: TextSelection.collapsed(
-                            offset: completed.length,
-                          ),
-                        );
-                      },
-                    ),
+                for (final domain in _emailDomains.where(
+                  (domain) => domain.startsWith(prefix),
+                ))
+                  ActionChip(
+                    label: Text('@$domain'),
+                    onPressed: () => replace(domainController, domain),
+                  ),
               ],
             );
           },

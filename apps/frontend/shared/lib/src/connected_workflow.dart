@@ -532,16 +532,17 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          OutlinedButton(
-            onPressed: _sending
-                ? null
-                : () => setState(() {
-                    _page = 1;
-                    _before = null;
-                    _result = _load();
-                  }),
-            child: const Text('새로고침'),
-          ),
+          if (!messages && !rooms)
+            OutlinedButton(
+              onPressed: _sending
+                  ? null
+                  : () => setState(() {
+                      _page = 1;
+                      _before = null;
+                      _result = _load();
+                    }),
+              child: const Text('새로고침'),
+            ),
           if (widget.operation == 'dashboard/statistics') ...[
             const Text('최근 30일 작업 통계 · 한국시간'),
             if (data['metrics'] case final Json metrics)

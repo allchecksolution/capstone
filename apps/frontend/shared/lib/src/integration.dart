@@ -1,5 +1,7 @@
 part of '../allcheck_ui.dart';
 
+const _pushUnavailableMessage = '알림 서비스를 사용할 수 없습니다. 앱 설정을 확인해 주세요.';
+
 extension BackendScreens on _WorkflowShellState {
   FrontendBackend get api => widget.backend ?? (throw const ServiceFailure(0, '서버 연결 설정을 확인해 주세요.'));
 
@@ -170,7 +172,7 @@ extension BackendScreens on _WorkflowShellState {
     pushSubscriptions.add(push.opened.listen((a)=>openAlert(a)));
     pushSubscriptions.add(push.tokens.listen((token){unawaited(registerDevice(token));}));
     try{final initial=await push.start();if(mounted&&initial!=null){pendingAlert=initial;if(signedIn)unawaited(afterAuthentication());}}
-    catch(_){if(mounted)refresh(()=>pushStatus='알림 서비스를 사용할 수 없습니다. 설정 후 다시 시도해 주세요.');}
+    catch(_){if(mounted)refresh(()=>pushStatus=_pushUnavailableMessage);}
   }
 
   void drainPending(){
@@ -193,10 +195,14 @@ extension BackendScreens on _WorkflowShellState {
   Future<void> enablePush()async{
     if(busy)return;
     final push=appPush;
-    if(push==null){message('알림 서비스를 사용할 수 없습니다. 설정을 확인해 주세요.');return;}
+    if(push==null){message(_pushUnavailableMessage);return;}
     try{
       final status=await push.requestPermission();
       if(!mounted)return;
+      if (status == 'unavailable') {
+        refresh(() => pushStatus = _pushUnavailableMessage);
+        return;
+      }
       refresh(()=>pushStatus=switch(status){'authorized'||'provisional'=>'알림 권한이 허용되었습니다.','denied'=>'알림 권한이 거부되었습니다. 기기 설정에서 허용해 주세요.',_=>'알림 권한을 확인할 수 없습니다.'});
       final token=await push.token();if(token!=null)await registerDevice(token);
     }catch(_){message('알림 설정에 실패했습니다. 다시 시도해 주세요.');}

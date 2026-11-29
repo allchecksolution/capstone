@@ -905,6 +905,8 @@ void main() {
     await tapText(tester, '테스트 기사');
     await tapText(tester, '기사와 대화하기');
     expect(find.text('도착 예정입니다'), findsOneWidget);
+    expect(find.text('기사 문의'), findsOneWidget);
+    expect(find.text('새로고침'), findsNothing);
     expect(reads, [
       {'lastReadMessageId': 'msg_2'},
     ]);
@@ -923,7 +925,8 @@ void main() {
       {'lastReadMessageId': 'msg_2'},
     ]);
 
-    await tapText(tester, '새로고침');
+    await tester.tap(find.byTooltip('새로고침'));
+    await tester.pumpAndSettle();
     expect(afterCursors.last, 'msg_4');
     expect(find.text('최신 메시지'), findsOneWidget);
     expect(find.text('첫 누락 메시지'), findsOneWidget);

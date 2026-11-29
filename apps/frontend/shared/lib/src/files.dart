@@ -28,7 +28,19 @@ extension PlatformScreens on _WorkflowShellState {
       }),
     ]);
     if(id=='notifications')return notificationSettings();
-    if(id=='business')return box([for(final key in ['businessNumber','company','owner','companyPhone','businessType','businessItem','companyAddress'])kv(key,p[key]),notice('사업자 정보 변경은 관리자 확인 후 반영됩니다.')]);
+    if (id == 'business') {
+      const labels = BusinessDocumentFields.labels;
+      return box([
+        kv(labels['businessNumber']!, p['businessNumber']),
+        kv(labels['company']!, p['company']),
+        kv(labels['owner']!, p['owner']),
+        kv('회사 대표번호', p['companyPhone']),
+        kv(labels['businessType']!, p['businessType']),
+        kv(labels['businessItem']!, p['businessItem']),
+        kv(labels['companyAddress']!, p['companyAddress']),
+        notice('사업자 정보 변경은 관리자 확인 후 반영됩니다.'),
+      ]);
+    }
     final keys=id=='profile'?['name','phone','email','address','vehicle']:id=='bank'?['bank','bankAccount','bankOwner','taxEmail']:id=='work'?['otherRegion']:['otherEquipment'];
     final labels={'name':'근로자명','phone':'휴대폰 번호','email':'이메일','address':'거주지 주소','vehicle':'차량번호','bank':'은행','bankAccount':'계좌번호','bankOwner':'예금주','taxEmail':'세금계산서 발행 이메일','otherRegion':'기타 활동 지역','otherEquipment':'기타 장비'};
     return form([for(final key in keys)field(key,labels[key]!,initial:text(p,key),required:!key.startsWith('other'),email:key=='email'||key=='taxEmail'),if(id=='work')...<Widget>[choices('specialties','전문 분야',DriverScreens.specialties,initial:strings(p['specialties'])),choices('regions','활동 지역',DriverScreens.regions,initial:strings(p['regions']))],if(id=='equipment')choices('equipment','보유 장비',DriverScreens.equipment,initial:strings(p['equipment'])),button('저장',()async{if(await submit((){s.requireActive();if(id=='profile'&&!RegExp(r'^0[0-9-]{8,14}$').hasMatch(value('phone')))throw StateError('휴대폰 번호 형식을 확인해 주세요.');p.addAll(values(keys));if(id=='work'){if(choiceValue('specialties').isEmpty||choiceValue('regions').isEmpty&&value('otherRegion').isEmpty)throw StateError('전문 분야와 활동 지역을 선택해 주세요.');p.addAll({'specialties':choiceValue('specialties').toList(),'regions':choiceValue('regions').toList()});}if(id=='equipment')p['equipment']=choiceValue('equipment').toList();},operation:'settings')){go('more');message('변경사항을 저장했습니다.');}})]);

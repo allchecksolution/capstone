@@ -22,11 +22,11 @@ extension DriverScreens on _WorkflowShellState {
       if(registrationStep==4&&!choiceValue('consent').contains('yes')){message('가입 신청 동의를 확인해 주세요.');return;}
       if(registrationStep==4&&!developmentSession){
         if(widget.backend==null){message('서버 연결 후 가입 신청을 제출할 수 있습니다.');return;}
-        final profile=_registrationProfile({...s.draft,...values(keys)});
+        final profile=_registrationProfile({...s.draft,...registrationValues(keys)});
         if(await command('drivers/register',{'profile':profile,'consent':true},(){})){signedIn=true;go('home');unawaited(afterAuthentication());}return;
       }
-      if(await act((){s.draft.addAll(values(keys));if(registrationStep==1&&sdkOnlySession){s.profile['name']=value('name');s.displayNames[text(s.account!,'userId')]=value('name');}if(registrationStep==3){s.draft.remove('otherRegion');s.draft.remove('otherEquipment');for(final key in ['specialties','regions','equipment'])s.draft[key]=choiceValue(key).toList();}if(registrationStep==4){s.data['account']=<String,dynamic>{'status':'승인 대기','profile':_registrationProfile(s.draft)};s.data['draft']=<String,dynamic>{};}},operation:'register')){if(registrationStep<4)refresh(()=>registrationStep++);else{signedIn=true;go('home');}}
-    }),if(registrationStep>1)button('이전',()async{if(await act(()=>s.draft.addAll(values(keys))))refresh(()=>registrationStep--);},secondary:true),button('로그아웃',logout,secondary:true)]);
+      if(await act((){s.draft.addAll(registrationValues(keys));if(registrationStep==1&&sdkOnlySession){s.profile['name']=value('name');s.displayNames[text(s.account!,'userId')]=value('name');}if(registrationStep==3){s.draft.remove('otherRegion');s.draft.remove('otherEquipment');for(final key in ['specialties','regions','equipment'])s.draft[key]=choiceValue(key).toList();}if(registrationStep==4){s.data['account']=<String,dynamic>{'status':'승인 대기','profile':_registrationProfile(s.draft)};s.data['draft']=<String,dynamic>{};}},operation:'register')){if(registrationStep<4)refresh(()=>registrationStep++);else{signedIn=true;go('home');}}
+    }),if(registrationStep>1)button('이전',()async{if(await act(()=>s.draft.addAll(registrationValues(keys))))refresh(()=>registrationStep--);},secondary:true),button('로그아웃',logout,secondary:true)]);
   }
   Widget availabilityBox()=>box([Row(children:[heading('작업 가능 상태'),const Spacer(),pill(text(s.data,'availability'))]),tabs(['대기','휴식'],text(s.data,'availability'),(v){if(v!=s.data['availability'])unawaited(changeAvailability(v));}),notice(s.data['availability']=='대기'?(developmentSession?'배차 조건을 만족하면 후보로 반영됩니다.':'대기 상태에서 최근 5분 안의 위치가 서버에 있어야 배차 후보가 됩니다. 앱을 켜 두면 위치를 자동으로 갱신합니다.'):'휴식 중에는 신규 배차를 받지 않습니다.')]);
   Widget locationBox() => box([
