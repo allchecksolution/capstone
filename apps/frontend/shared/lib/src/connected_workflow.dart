@@ -119,7 +119,9 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
           _active &&
           identical(previous, _result) &&
           !_sending) {
-        setState(() => _result = Future.value(fresh));
+        setState(() {
+          _result = Future.value(fresh);
+        });
       }
     } catch (_) {
       /* Keep the last page and retry on the next tick. */
@@ -140,6 +142,13 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
   String? _draftKey, _draftText;
   String _sendError = '';
   final Map<String, String> _offerKeys = {};
+
+  void _reload() {
+    final result = _load();
+    setState(() {
+      _result = result;
+    });
+  }
 
   @override
   void initState() {
@@ -318,7 +327,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
       if (!mounted || roomVersion != _chatRoomVersion) return;
       _message.clear();
       _draftKey = _draftText = _before = null;
-      setState(() => _result = _load());
+      _reload();
     } catch (error) {
       if (mounted && roomVersion == _chatRoomVersion) {
         setState(
@@ -381,7 +390,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
         'requestId': _offerKeys.putIfAbsent(key, uid),
       });
       _offerKeys.remove(key);
-      if (mounted) setState(() => _result = _load());
+      if (mounted) _reload();
     } catch (error) {
       if (mounted)
         setState(() {
@@ -418,7 +427,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
           widget.onOpen != null) {
         widget.onOpen!(workId);
       } else {
-        setState(() => _result = _load());
+        _reload();
       }
     } catch (error) {
       if (mounted)
@@ -447,10 +456,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
         return Column(
           children: [
             Text(error is ServiceFailure ? error.message : '조회에 실패했습니다.'),
-            OutlinedButton(
-              onPressed: () => setState(() => _result = _load()),
-              child: const Text('다시 조회'),
-            ),
+            OutlinedButton(onPressed: _reload, child: const Text('다시 조회')),
           ],
         );
       }
@@ -861,7 +867,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
         'body': body,
         'requestId': _offerKeys.putIfAbsent(jsonEncode(body), uid),
       });
-      if (mounted) setState(() => _result = _load());
+      if (mounted) _reload();
     } catch (e) {
       if (mounted)
         setState(
@@ -906,10 +912,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        OutlinedButton(
-          onPressed: () => setState(() => _result = _load()),
-          child: const Text('새로고침'),
-        ),
+        OutlinedButton(onPressed: _reload, child: const Text('새로고침')),
         _row('진행 상태', _workStatus(text(work, 'workStatus'))),
         _row(
           '작업 유형',
@@ -949,9 +952,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
             key: ValueKey(widget.threadId),
             work: work,
             api: widget.api,
-            onChanged: () {
-              setState(() => _result = _load());
-            },
+            onChanged: _reload,
           ),
       ],
     );

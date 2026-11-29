@@ -905,6 +905,8 @@ void main() {
           'afterPhotoIds': ['after-1', 'after-2', 'after-3'],
         },
       ]);
+      expect(find.text('작업 완료'), findsOneWidget);
+      expect(find.text(submit), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
