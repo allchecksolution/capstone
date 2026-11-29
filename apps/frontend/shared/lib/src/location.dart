@@ -131,7 +131,10 @@ extension LocationScreens on _WorkflowShellState {
         } finally {
           sendingLocation = false;
         }
-      },onError:(Object error){if(mounted)refresh(()=>locationError='위치 갱신이 중단되었습니다. 권한을 확인하고 다시 켜주세요.');});
+      }, onError: (Object error) {
+        if (!mounted || !signedIn || s.data['availability'] != '대기') return;
+        refresh(() => locationError = '위치 갱신이 중단되었습니다. 권한을 확인하고 다시 켜주세요.');
+      });
       if(!developmentSession){
         locationHeartbeat=Timer.periodic(const Duration(minutes:1),(_){
           final last=lastLocationConfirmedAt;

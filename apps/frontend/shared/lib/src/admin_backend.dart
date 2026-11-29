@@ -79,7 +79,7 @@ class AdminRestBackend implements FrontendBackend, ChatConnection {
         return _session._chat(operation, 'chat-rooms/${_id(data['threadId'])}', data);
       case 'dashboard/request':
         return _session.requestJson(operation, null,
-          path: 'service-requests/${_resource(data['threadId'])}', method: 'GET');
+          path: 'service-requests/${_resource(data['threadId'])}/dispatch-history', method: 'GET');
       case 'dashboard/cancellations':
         return _session.requestJson(operation, null,
           path: 'dispatch-cancellations?page=${data['page'] ?? 1}', method: 'GET');

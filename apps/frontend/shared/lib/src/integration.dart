@@ -161,7 +161,12 @@ extension BackendScreens on _WorkflowShellState {
       catch(e){message(e is StateError?e.message:'위치 권한을 확인해 주세요.');return;}
     }
     if(await command('drivers/availability',{'availability':availability},()=>s.data['availability']=availability)){
-      if(availability=='휴식'){await stopLocationUpdates();}
+      if (availability == '휴식') {
+        await stopLocationUpdates();
+        if (mounted && s.data['availability'] == '휴식') {
+          refresh(() => locationError = '');
+        }
+      }
       else if(!developmentSession){await startLocationUpdates();}
     }
   }

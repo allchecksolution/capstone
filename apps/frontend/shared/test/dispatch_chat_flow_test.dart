@@ -392,58 +392,113 @@ void main() {
     },
   );
 
-  testWidgets('offer detail acknowledges delivery and opens accepted work', (
-    tester,
-  ) async {
-    final events = <String>[];
-    final api = DriverOnboardingBackend(
-      'https://api.example.com',
-      client: MockClient((request) async {
-        final path = request.url.path;
-        switch (path) {
-          case '/api/v1/auth/sessions/kakao':
-            return kakaoTokens();
-          case '/api/v1/drivers/me/registration':
-            return jsonResponse(registration('ACTIVATED'));
-          case '/api/v1/drivers/me/availability':
-            return jsonResponse({'availability': 'UNAVAILABLE'});
-          case '/api/v1/drivers/me/dispatch-offers':
-            return jsonResponse({
-              'items': [
-                {
+  for (final fromDetail in [true, false])
+    testWidgets(
+      'offer acceptance opens assigned work from ${fromDetail ? 'detail' : 'list'}',
+      (tester) async {
+        final events = <String>[];
+        final api = DriverOnboardingBackend(
+          'https://api.example.com',
+          client: MockClient((request) async {
+            final path = request.url.path;
+            switch (path) {
+              case '/api/v1/auth/sessions/kakao':
+                return kakaoTokens();
+              case '/api/v1/drivers/me/registration':
+                return jsonResponse(registration('ACTIVATED'));
+              case '/api/v1/drivers/me/availability':
+                return jsonResponse({'availability': 'UNAVAILABLE'});
+              case '/api/v1/drivers/me/dispatch-offers':
+                return jsonResponse({
+                  'items': [
+                    {
+                      'offerId': 'offer_1',
+                      'canRespond': true,
+                      'addressArea': '서울 강남구',
+                    },
+                  ],
+                });
+              case '/api/v1/dispatch-offers/offer_1':
+                return jsonResponse({
                   'offerId': 'offer_1',
                   'canRespond': true,
                   'addressArea': '서울 강남구',
-                },
+                });
+              case '/api/v1/dispatch-offers/offer_1/received':
+              case '/api/v1/dispatch-offers/offer_1/viewed':
+                expect(request.method, 'POST');
+                events.add(path.split('/').last);
+                return http.Response('', 204);
+              case '/api/v1/dispatch-offers/offer_1/response':
+                return jsonResponse({'resourceId': 'work_1'});
+              case '/api/v1/works/work_1':
+                return jsonResponse(work());
+              default:
+                throw StateError(path);
+            }
+          }),
+        );
+        addTearDown(api.close);
+        await signInDriver(tester, api);
+        await tapText(tester, '배차 요청 내역');
+        if (fromDetail) await tapText(tester, '제안 상세');
+        expect(events, fromDetail ? ['received', 'viewed'] : isEmpty);
+        await tapText(tester, '수락');
+        expect(find.text('010-1234-5678'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+  testWidgets('admin request shows current work and previous dispatch rounds', (
+    tester,
+  ) async {
+    const address = '서울 강남구 테스트로 1';
+    final backend = AdminRestBackend(
+      'https://api.example.com',
+      client: MockClient((request) async {
+        switch (request.url.path) {
+          case '/api/v1/auth/sessions/admin':
+            return adminTokens();
+          case '/api/v1/service-requests':
+            return jsonResponse({
+              'items': [
+                {'requestId': 'req_1', 'address': address},
               ],
             });
-          case '/api/v1/dispatch-offers/offer_1':
+          case '/api/v1/service-requests/req_1/dispatch-history':
             return jsonResponse({
-              'offerId': 'offer_1',
-              'canRespond': true,
-              'addressArea': '서울 강남구',
+              'request': {
+                ...work(),
+                'requestStatus': 'ACCEPTED',
+                'currentWorkId': 'wrk_1',
+              },
+              'rounds': [
+                {'status': 'DELIVERY_FAILED', 'radiusKm': 10},
+                {
+                  'status': 'ASSIGNED',
+                  'radiusKm': 10,
+                  'work': {...work(), 'workStatus': 'IN_PROGRESS'},
+                },
+              ],
+              'followUpDecisions': [],
             });
-          case '/api/v1/dispatch-offers/offer_1/received':
-          case '/api/v1/dispatch-offers/offer_1/viewed':
-            expect(request.method, 'POST');
-            events.add(path.split('/').last);
-            return http.Response('', 204);
-          case '/api/v1/dispatch-offers/offer_1/response':
-            return jsonResponse({'resourceId': 'work_1'});
-          case '/api/v1/works/work_1':
-            return jsonResponse(work());
           default:
-            throw StateError(path);
+            throw StateError(request.url.path);
         }
       }),
     );
-    addTearDown(api.close);
-    await signInDriver(tester, api);
-    await tapText(tester, '배차 요청 내역');
-    await tapText(tester, '제안 상세');
-    expect(events, ['received', 'viewed']);
-    await tapText(tester, '수락');
-    expect(find.text('010-1234-5678'), findsOneWidget);
+    addTearDown(backend.close);
+    await signInAdmin(tester, backend);
+    await tapText(tester, '작업목록');
+    await tapText(tester, address);
+    expect(find.text('담당 기사 번호'), findsOneWidget);
+    expect(find.text('101'), findsOneWidget);
+    expect(find.text('작업 중'), findsOneWidget);
+    await tapText(tester, '배차 이력');
+    expect(find.text('1차 배차'), findsOneWidget);
+    expect(find.text('배차 요청을 전달하지 못했어요'), findsOneWidget);
+    expect(find.text('2차 배차'), findsOneWidget);
+    expect(find.text('배정 완료'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -749,6 +804,61 @@ void main() {
     expect(find.byTooltip('연락처 복사'), findsOneWidget);
     await tapText(tester, '이동 중');
     expect(paths, contains('/api/v1/works/wrk_1/transitions'));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('clearing a revisit plan sends the current work version', (
+    tester,
+  ) async {
+    final detail = {
+      ...work(),
+      'workStatus': 'REVISIT_REQUIRED',
+      'version': 5,
+      'events': [
+        {
+          'status': 'REVISIT_REQUIRED',
+          'reason': '부품이 필요함',
+          'plannedRevisitAt': '2026-12-01T01:00:00Z',
+        },
+      ],
+    };
+    var updates = 0;
+    final backend = DriverOnboardingBackend(
+      'https://api.example.com',
+      client: MockClient((request) async {
+        switch (request.url.path) {
+          case '/api/v1/auth/sessions/kakao':
+            return kakaoTokens();
+          case '/api/v1/drivers/me/registration':
+            return jsonResponse(registration('ACTIVATED'));
+          case '/api/v1/drivers/me/availability':
+            return jsonResponse({'availability': 'UNAVAILABLE'});
+          case '/api/v1/drivers/me/works':
+            return jsonResponse({
+              'items': [detail],
+            });
+          case '/api/v1/works/wrk_1':
+            return jsonResponse(detail);
+          case '/api/v1/works/wrk_1/revisit-plan':
+            updates++;
+            expect(jsonDecode(request.body), {
+              'expectedVersion': 5,
+              'plannedRevisitAt': null,
+            });
+            expect(request.headers['Idempotency-Key'], isNotEmpty);
+            return jsonResponse({'status': 'REVISIT_REQUIRED', 'version': 6});
+          default:
+            throw StateError(request.url.path);
+        }
+      }),
+    );
+    addTearDown(backend.close);
+    await signInDriver(tester, backend);
+    await tapText(tester, '내 작업');
+    await tapText(tester, '서울 강남구 테스트로 1');
+    expect(find.text('부품이 필요함'), findsOneWidget);
+    await tapText(tester, '재방문 일정 미정으로 변경');
+    expect(updates, 1);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

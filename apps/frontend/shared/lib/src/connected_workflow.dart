@@ -8,6 +8,7 @@ class _ConnectedWorkflow extends StatefulWidget {
     this.threadId = '',
     this.onThread,
     this.onOpen,
+    this.onWorkAssigned,
     this.reload = 0,
   });
 
@@ -18,6 +19,7 @@ class _ConnectedWorkflow extends StatefulWidget {
 
   /// Opens a row's detail page; currently a driver's work by `workId`.
   final void Function(String)? onOpen;
+  final void Function(String)? onWorkAssigned;
 
   /// Incremented by the shell's explicit refresh to reload the current query.
   final int reload;
@@ -421,11 +423,10 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
       _offerKeys.remove(key);
       if (!mounted) return;
       final workId = result['resourceId'];
-      if (widget.operation == 'driver/offer' &&
-          response == 'ACCEPT' &&
+      if (response == 'ACCEPT' &&
           workId is String &&
-          widget.onOpen != null) {
-        widget.onOpen!(workId);
+          widget.onWorkAssigned != null) {
+        widget.onWorkAssigned!(workId);
       } else {
         _reload();
       }
@@ -466,9 +467,14 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
       if (widget.operation == 'driver/offer')
         return Column(
           children: [
+            _row('작업 유형', _workTypes[data['workType']] ?? ''),
             _row('방문 지역', text(data, 'addressArea')),
+            if (data['distanceMeters'] case final num distance)
+              _row('직선 거리', '${(distance / 1000).toStringAsFixed(1)} km'),
             _row('증상', text(data, 'symptoms')),
             _row('방문 일정', _visitWindow(data)),
+            if (text(data, 'notes').isNotEmpty)
+              _row('특이사항', text(data, 'notes')),
             _row('응답 기한', _dateTime(data['expiresAt'])),
             if (data['canRespond'] == true) ...[
               FilledButton(
@@ -480,7 +486,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
                 child: const Text('거절'),
               ),
             ] else
-              _row('배차 상태', text(data, 'offerStatus')),
+              _row('배차 상태', _offerStatus(data)),
             if (_sendError.isNotEmpty) Text(_sendError),
           ],
         );
@@ -630,7 +636,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
                             ],
                           )
                         else
-                          Text(text(row, 'offerStatus')),
+                          Text(_offerStatus(row)),
                       ],
                     ),
                   ),
@@ -732,6 +738,24 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
     'COMPLETED': '완료',
     'CANCELLED': '취소',
   };
+  static const _dispatchStatuses = {
+    'SEARCHING': '후보 검색 중',
+    'OFFERING': '응답 대기',
+    'ASSIGNED': '배정 완료',
+    'NO_CANDIDATES': '조건에 맞는 기사가 없어요',
+    'SEARCH_FAILED': '기사 후보 검색에 실패했어요',
+    'DELIVERY_FAILED': '배차 요청을 전달하지 못했어요',
+    'NO_ACCEPT': '배차를 수락한 기사가 없어요',
+    'ROUND_CLOSED': '응답 기한이 종료됐어요',
+    'WORK_CANCELLED': '기사가 배정을 취소했어요',
+  };
+  static const _offerStatuses = {
+    'PENDING': '응답 대기',
+    'ACCEPTED': '수락',
+    'REJECTED': '거절',
+    'EXPIRED': '응답 기한 종료',
+    'RESPONSE_CLOSED': '응답 마감',
+  };
   static const _workTypes = {
     'BLOCKAGE': '막힘',
     'EXTERIOR_LEAK': '외벽 누수',
@@ -743,6 +767,13 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
   static String _workStatus(String value) => _workStatuses[value] ?? value;
   static String _requestStatus(String value) =>
       _requestStatuses[value] ?? value;
+  static String _offerStatus(Json offer) {
+    final status = text(offer, 'offerStatus', text(offer, 'status'));
+    if (status == 'PENDING' && offer['deliveryStatus'] == 'FAILED') {
+      return '전달 실패';
+    }
+    return _offerStatuses[status] ?? '상태 확인 필요';
+  }
 
   static String _dateTime(Object? value, {bool inSeoul = false}) {
     final timestamp = DateTime.tryParse('${value ?? ''}');
@@ -912,33 +943,117 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
     }
   }
 
-  Widget _requestDetail(Json request) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      _row('의뢰 상태', _requestStatus(text(request, 'requestStatus'))),
-      _row('현장 주소', text(request, 'address')),
-      _row('증상', text(request, 'symptoms')),
-      _row('방문 일정', _visitWindow(request)),
-      _row('고객 연락처', text(request, 'contactPhone')),
-      _row('특이사항', text(request, 'notes')),
-      if (request['followUpTarget'] is Json) ...[
-        _row('후속 조치 사유', text(request, 'followUpReason')),
-        FilledButton(
-          onPressed: _sending
-              ? null
-              : () => _followUp(request, 'REDISPATCH', '재배차'),
-          child: const Text('재배차'),
-        ),
-        OutlinedButton(
-          onPressed: _sending
-              ? null
-              : () => _followUp(request, 'CANCEL_REQUEST', '의뢰 취소'),
-          child: const Text('의뢰 취소'),
-        ),
+  Widget _requestDetail(Json history) {
+    final request = history['request'];
+    if (request is! Json) {
+      return OutlinedButton(onPressed: _reload, child: const Text('의뢰 다시 조회'));
+    }
+    final rounds = records(history['rounds']);
+    final currentWork = rounds
+        .where((round) => round['work'] is Json)
+        .map((round) => round['work'] as Json)
+        .where(
+          (work) =>
+              work['workId'] == request['currentWorkId'] &&
+              work['workStatus'] != 'CANCELLED',
+        )
+        .firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _row('의뢰 상태', _requestStatus(text(request, 'requestStatus'))),
+        _row('현장 주소', text(request, 'address')),
+        _row('증상', text(request, 'symptoms')),
+        _row('방문 일정', _visitWindow(request)),
+        _row('고객 연락처', text(request, 'contactPhone')),
+        _row('특이사항', text(request, 'notes')),
+        if (currentWork != null) ...[
+          _row('담당 기사 번호', text(currentWork, 'driverId')),
+          _row('작업 진행 상태', _workStatus(text(currentWork, 'workStatus'))),
+          ..._revisitInfo(currentWork),
+        ],
+        if (request['followUpTarget'] is Json) ...[
+          _row(
+            '후속 조치 사유',
+            _dispatchStatuses[request['followUpReason']] ?? '상세 확인 필요',
+          ),
+          FilledButton(
+            onPressed: _sending
+                ? null
+                : () => _followUp(request, 'REDISPATCH', '재배차'),
+            child: const Text('재배차'),
+          ),
+          OutlinedButton(
+            onPressed: _sending
+                ? null
+                : () => _followUp(request, 'CANCEL_REQUEST', '의뢰 취소'),
+            child: const Text('의뢰 취소'),
+          ),
+        ],
+        if (_sendError.isNotEmpty) Text(_sendError),
+        if (rounds.isNotEmpty)
+          ExpansionTile(
+            key: ValueKey('dispatch-history/${request['requestId']}'),
+            title: const Text('배차 이력'),
+            children: [
+              for (final (index, round) in rounds.indexed) ...[
+                _row(
+                  '${index + 1}차 배차',
+                  _dispatchStatuses[round['status']] ?? '상태 확인 필요',
+                ),
+                _row('검색 반경', '${text(round, 'radiusKm')} km'),
+                _row('배차 시작', _dateTime(round['createdAt'])),
+                if (round['work'] case final Json work) ...[
+                  _row('기사 번호', text(work, 'driverId')),
+                  _row('작업 상태', _workStatus(text(work, 'workStatus'))),
+                  if (work['cancellation'] case final Json cancellation)
+                    _row('취소 사유', text(cancellation, 'reasonDetail')),
+                ],
+                for (final offer in records(round['offers'])) ...[
+                  _row('기사 ${text(offer, 'driverId')} 제안', _offerStatus(offer)),
+                  _row('푸시 전달', switch (offer['deliveryStatus']) {
+                    'PENDING' => '전송 대기',
+                    'PROVIDER_ACCEPTED' => '푸시 서비스 접수',
+                    'FAILED' => '전송 실패',
+                    _ => '상태 확인 필요',
+                  }),
+                  _row(
+                    '기기 수신',
+                    offer['receivedAt'] == null
+                        ? '미확인'
+                        : _dateTime(offer['receivedAt']),
+                  ),
+                  _row(
+                    '제안 열람',
+                    offer['viewedAt'] == null
+                        ? '미확인'
+                        : _dateTime(offer['viewedAt']),
+                  ),
+                ],
+              ],
+              for (final decision in records(history['followUpDecisions']))
+                _row(
+                  decision['decision'] == 'REDISPATCH' ? '재배차 결정' : '의뢰 취소 결정',
+                  _dateTime(decision['decidedAt']),
+                ),
+            ],
+          ),
       ],
-      if (_sendError.isNotEmpty) Text(_sendError),
-    ],
-  );
+    );
+  }
+
+  Iterable<Widget> _revisitInfo(Json work) sync* {
+    if (work['workStatus'] != 'REVISIT_REQUIRED') return;
+    final event = records(work['events']).lastOrNull;
+    if (event == null) return;
+    yield _row('재방문 사유', text(event, 'reason'));
+    yield _row(
+      '재방문 예정',
+      event['plannedRevisitAt'] == null
+          ? '미정'
+          : _dateTime(event['plannedRevisitAt']),
+    );
+  }
 
   Widget _workDetail(Json work) {
     final phone = work['contactPhone'] as String?;
@@ -975,6 +1090,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
         _row('증상', text(work, 'symptoms')),
         _row('특이사항', text(work, 'notes')),
         _row('배정 시각', _dateTime(work['assignedAt'])),
+        ..._revisitInfo(work),
         if (work['reportId'] is String)
           OutlinedButton(
             onPressed: () => widget.onOpen?.call(text(work, 'reportId')),
