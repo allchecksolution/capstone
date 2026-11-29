@@ -694,6 +694,7 @@ class OperationsIntegrationTest @Autowired constructor(
         // given: 공식 응답 형식의 가짜 주소/자격증명만 루프백으로 전달한다.
         var authorizations = 0
         var total = "1"
+        var matching = "0"
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/auth/authentication.json") { exchange ->
             authorizations++
@@ -702,7 +703,7 @@ class OperationsIntegrationTest @Autowired constructor(
             exchange.responseBody.use { it.write(body) }
         }
         server.createContext("/addr/geocode.json") { exchange ->
-            val body = "{\"errCd\":0,\"result\":{\"totalcount\":\"$total\",\"matching\":\"1\",\"resultdata\":[{\"addr_type\":\"6\",\"sido_nm\":\"서울특별시\",\"sgg_nm\":\"종로구\",\"leg_nm\":\"종로1가\",\"x\":\"953907\",\"y\":\"1952441\"}]}}".toByteArray()
+            val body = "{\"errCd\":0,\"result\":{\"totalcount\":\"$total\",\"matching\":\"$matching\",\"resultdata\":[{\"addr_type\":\"6\",\"sido_nm\":\"서울특별시\",\"sgg_nm\":\"종로구\",\"leg_nm\":\"종로1가\",\"x\":\"953907\",\"y\":\"1952441\"}]}}".toByteArray()
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
         }
@@ -716,12 +717,16 @@ class OperationsIntegrationTest @Autowired constructor(
             geocoder.resolve("가상 현장 주소")
             total = "2"
             val ambiguous = assertThrows<BusinessException> { geocoder.resolve("모호한 가상 주소") }
+            total = "1"
+            matching = "1"
+            val partial = assertThrows<BusinessException> { geocoder.resolve("불완전한 가상 주소") }
             // then
             assertThat(authorizations).isEqualTo(1)
             assertThat(site.longitude).isBetween(126.0, 128.0)
             assertThat(site.latitude).isBetween(37.0, 38.0)
             assertThat(site.area).isEqualTo("서울특별시 종로구 종로1가")
             assertThat(ambiguous.errorCode).isEqualTo(com.allcheck.operations.exception.OperationsErrorCode.SITE_NOT_RESOLVED)
+            assertThat(partial.errorCode).isEqualTo(com.allcheck.operations.exception.OperationsErrorCode.SITE_NOT_RESOLVED)
         } finally {
             server.stop(0)
         }
