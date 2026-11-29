@@ -7,12 +7,16 @@ class TestPush implements AppPush{
   final incoming=StreamController<AppAlert>.broadcast(),taps=StreamController<AppAlert>.broadcast();
   final refreshed=StreamController<String>.broadcast();
   AppAlert? initial;
+  bool unavailable = false;
   @override Stream<AppAlert> get received=>incoming.stream;
   @override Stream<AppAlert> get opened=>taps.stream;
   @override Stream<String> get tokens=>refreshed.stream;
-  @override Future<AppAlert?> start()async=>initial;
-  @override Future<String> requestPermission()async=>'authorized';
-  @override Future<String?> token()async=>'device-token';
+  @override Future<AppAlert?> start() async {
+    if (unavailable) throw StateError('Firebase is unavailable');
+    return initial;
+  }
+  @override Future<String> requestPermission() async => unavailable ? 'unavailable' : 'authorized';
+  @override Future<String?> token() async => unavailable ? null : 'device-token';
   @override Future<void> deleteToken()async{}
   @override Future<void> dispose()async{await incoming.close();await taps.close();await refreshed.close();}
 }
@@ -39,6 +43,33 @@ Future<void> login(WidgetTester tester)async{
   await tester.tap(find.text('로그인'));await tester.pumpAndSettle();
 }
 void main(){
+  testWidgets('notification settings preserve the service initialization error', (tester) async {
+    final push = TestPush()..unavailable = true;
+    final backend = TestBackend();
+    await tester.pumpWidget(AllcheckApp(
+      role: AppRole.admin,
+      store: AppStore(AppRole.admin),
+      backend: backend,
+      push: push,
+    ));
+    await login(tester);
+    await tester.tap(find.text('더보기'));
+    await tester.pumpAndSettle();
+    final settings = find.text('알림 설정');
+    await tester.ensureVisible(settings);
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+
+    const unavailable = '알림 서비스를 사용할 수 없습니다. 앱 설정을 확인해 주세요.';
+    expect(find.text(unavailable), findsOneWidget);
+    await tester.tap(find.text('알림 권한 및 수신 설정'));
+    await tester.pumpAndSettle();
+
+    expect(find.text(unavailable), findsOneWidget);
+    expect(find.text('알림 권한을 확인할 수 없습니다.'), findsNothing);
+    expect(backend.operations, isNot(contains('devices/register')));
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('cold notification waits for ID/password login, then fetches authorized details',(tester)async{
     final push=TestPush()..initial=alert;
     final backend=TestBackend();

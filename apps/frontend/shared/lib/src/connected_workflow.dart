@@ -119,7 +119,9 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
           _active &&
           identical(previous, _result) &&
           !_sending) {
-        setState(() => _result = Future.value(fresh));
+        setState(() {
+          _result = Future.value(fresh);
+        });
       }
     } catch (_) {
       /* Keep the last page and retry on the next tick. */
@@ -140,6 +142,13 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
   String? _draftKey, _draftText;
   String _sendError = '';
   final Map<String, String> _offerKeys = {};
+
+  void _reload() {
+    final result = _load();
+    setState(() {
+      _result = result;
+    });
+  }
 
   @override
   void initState() {
@@ -318,7 +327,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
       if (!mounted || roomVersion != _chatRoomVersion) return;
       _message.clear();
       _draftKey = _draftText = _before = null;
-      setState(() => _result = _load());
+      _reload();
     } catch (error) {
       if (mounted && roomVersion == _chatRoomVersion) {
         setState(
@@ -381,7 +390,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
         'requestId': _offerKeys.putIfAbsent(key, uid),
       });
       _offerKeys.remove(key);
-      if (mounted) setState(() => _result = _load());
+      if (mounted) _reload();
     } catch (error) {
       if (mounted)
         setState(() {
@@ -418,7 +427,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
           widget.onOpen != null) {
         widget.onOpen!(workId);
       } else {
-        setState(() => _result = _load());
+        _reload();
       }
     } catch (error) {
       if (mounted)
@@ -447,10 +456,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
         return Column(
           children: [
             Text(error is ServiceFailure ? error.message : '조회에 실패했습니다.'),
-            OutlinedButton(
-              onPressed: () => setState(() => _result = _load()),
-              child: const Text('다시 조회'),
-            ),
+            OutlinedButton(onPressed: _reload, child: const Text('다시 조회')),
           ],
         );
       }
@@ -510,11 +516,10 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
             ExpansionTile(
               title: const Text('원본 및 수정 이력'),
               children: [
+                const ListTile(title: Text('최초 제출 원본')),
                 ..._reportContent(data['original'] as Json? ?? {}),
-                for (final rev in records(data['revisions'])) ...[
-                  _row('수정 사유', text(rev, 'reason')),
-                  ..._reportContent(rev['after'] as Json),
-                ],
+                for (final revision in records(data['revisions']))
+                  ..._reportRevision(revision),
               ],
             ),
             if (widget.api is AdminRestBackend)
@@ -532,16 +537,17 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          OutlinedButton(
-            onPressed: _sending
-                ? null
-                : () => setState(() {
-                    _page = 1;
-                    _before = null;
-                    _result = _load();
-                  }),
-            child: const Text('새로고침'),
-          ),
+          if (!messages && !rooms)
+            OutlinedButton(
+              onPressed: _sending
+                  ? null
+                  : () => setState(() {
+                      _page = 1;
+                      _before = null;
+                      _result = _load();
+                    }),
+              child: const Text('새로고침'),
+            ),
           if (widget.operation == 'dashboard/statistics') ...[
             const Text('최근 30일 작업 통계 · 한국시간'),
             if (data['metrics'] case final Json metrics)
@@ -558,6 +564,26 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
                 )
             else
               const Text('조회 기간에 의뢰가 없습니다.'),
+          ] else if (messages) ...[
+            if (data['nextCursor'] case final String cursor)
+              TextButton(
+                onPressed: _sending
+                    ? null
+                    : () => setState(() {
+                        _before = cursor;
+                        _result = _load();
+                      }),
+                child: const Text('이전 대화'),
+              ),
+            if (items.isEmpty) const Text('조회 결과가 없습니다.'),
+            for (final row in items.reversed)
+              _ChatMessageBubble(
+                body: text(row, 'body'),
+                sentAt: text(row, 'sentAt'),
+                outgoing:
+                    row['sender'] ==
+                    (widget.api is AdminRestBackend ? 'ADMIN' : 'DRIVER'),
+              ),
           ] else ...[
             if (rooms) const Text('새 대화는 기사 관리에서 기사를 선택해 시작할 수 있습니다.'),
             if (items.isEmpty) const Text('조회 결과가 없습니다.'),
@@ -569,13 +595,6 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
                   trailing: Text(text(row, 'unreadCount')),
                   onTap: () =>
                       widget.onThread!(text(row['driver'] as Json, 'driverId')),
-                )
-              else if (messages)
-                ListTile(
-                  title: Text(text(row, 'body')),
-                  subtitle: Text(
-                    '${row['sender'] == 'ADMIN' ? '관리자' : '기사'} · ${text(row, 'sentAt')}',
-                  ),
                 )
               else if (widget.operation == 'driver/offers')
                 Card(
@@ -647,7 +666,9 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
                       ? null
                       : () => widget.onOpen!(text(row, 'requestId')),
                   trailing: Text(
-                    text(row, 'requestStatus', text(row, 'workStatus')),
+                    row['requestStatus'] != null
+                        ? _requestStatus(text(row, 'requestStatus'))
+                        : _workStatus(text(row, 'workStatus')),
                   ),
                 ),
             if (_page > 1 || data['hasNext'] == true)
@@ -676,17 +697,6 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
                 ],
               ),
           ],
-          if (messages)
-            if (data['nextCursor'] case final String cursor)
-              TextButton(
-                onPressed: _sending
-                    ? null
-                    : () => setState(() {
-                        _before = cursor;
-                        _result = _load();
-                      }),
-                child: const Text('이전 대화'),
-              ),
           if (messages && data['readOnly'] == true) const Text('읽기 전용 대화입니다.'),
           if (messages && data['readOnly'] != true) ...[
             TextField(
@@ -715,6 +725,13 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
     'WORK_DONE': '작업 완료',
     'CANCELLED': '작업 취소',
   };
+  static const _requestStatuses = {
+    'OPEN': '미배정',
+    'ACCEPTED': '배정됨',
+    'FOLLOW_UP_REQUIRED': '후속 조치 필요',
+    'COMPLETED': '완료',
+    'CANCELLED': '취소',
+  };
   static const _workTypes = {
     'BLOCKAGE': '막힘',
     'EXTERIOR_LEAK': '외벽 누수',
@@ -724,10 +741,15 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
   };
 
   static String _workStatus(String value) => _workStatuses[value] ?? value;
+  static String _requestStatus(String value) =>
+      _requestStatuses[value] ?? value;
 
-  static String _dateTime(Object? value) {
-    final parsed = DateTime.tryParse('${value ?? ''}')?.toLocal();
-    if (parsed == null) return '-';
+  static String _dateTime(Object? value, {bool inSeoul = false}) {
+    final timestamp = DateTime.tryParse('${value ?? ''}');
+    if (timestamp == null) return '-';
+    final parsed = inSeoul
+        ? timestamp.toUtc().add(const Duration(hours: 9))
+        : timestamp.toLocal();
     String two(int n) => n.toString().padLeft(2, '0');
     return '${parsed.year}-${two(parsed.month)}-${two(parsed.day)} '
         '${two(parsed.hour)}:${two(parsed.minute)}';
@@ -750,11 +772,35 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
     subtitle: SelectableText(value.isEmpty ? '-' : value),
   );
 
+  static const _reportFields = {
+    'workDescription': '작업 내용',
+    'diagnosis': '진단 결과',
+    'totalCost': '작업 비용(원)',
+  };
+
   List<Widget> _reportContent(Json data) => [
-    _row('작업 내용', text(data, 'workDescription')),
-    _row('진단 결과', text(data, 'diagnosis')),
-    _row('작업 비용(원)', text(data, 'totalCost')),
+    for (final field in _reportFields.entries)
+      _row(field.value, text(data, field.key)),
   ];
+
+  List<Widget> _reportRevision(Json revision) {
+    final before = revision['before'] as Json? ?? {};
+    final after = revision['after'] as Json? ?? {};
+    return [
+      const Divider(),
+      _row('수정 버전', text(revision, 'version')),
+      _row('수정자 ID', text(revision, 'adminId')),
+      _row('수정 시각(한국시간)', _dateTime(revision['revisedAt'], inSeoul: true)),
+      _row('수정 사유', text(revision, 'reason')),
+      for (final field in _reportFields.entries)
+        if (text(before, field.key) != text(after, field.key))
+          _row(
+            field.value,
+            '수정 전 ${text(before, field.key, '-')}\n'
+            '수정 후 ${text(after, field.key, '-')}',
+          ),
+    ];
+  }
 
   Future<void> _photo(Json report, String id) async {
     try {
@@ -798,11 +844,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                for (final e in {
-                  'workDescription': '작업 내용',
-                  'diagnosis': '진단 결과',
-                  'totalCost': '작업 비용(원)',
-                }.entries)
+                for (final e in _reportFields.entries)
                   TextFormField(
                     initialValue: text(latest, e.key),
                     decoration: InputDecoration(labelText: e.value),
@@ -858,7 +900,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
         'body': body,
         'requestId': _offerKeys.putIfAbsent(jsonEncode(body), uid),
       });
-      if (mounted) setState(() => _result = _load());
+      if (mounted) _reload();
     } catch (e) {
       if (mounted)
         setState(
@@ -873,7 +915,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
   Widget _requestDetail(Json request) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      _row('의뢰 상태', text(request, 'requestStatus')),
+      _row('의뢰 상태', _requestStatus(text(request, 'requestStatus'))),
       _row('현장 주소', text(request, 'address')),
       _row('증상', text(request, 'symptoms')),
       _row('방문 일정', _visitWindow(request)),
@@ -903,10 +945,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        OutlinedButton(
-          onPressed: () => setState(() => _result = _load()),
-          child: const Text('새로고침'),
-        ),
+        OutlinedButton(onPressed: _reload, child: const Text('새로고침')),
         _row('진행 상태', _workStatus(text(work, 'workStatus'))),
         _row(
           '작업 유형',
@@ -946,11 +985,85 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
             key: ValueKey(widget.threadId),
             work: work,
             api: widget.api,
-            onChanged: () {
-              setState(() => _result = _load());
-            },
+            onChanged: _reload,
           ),
       ],
+    );
+  }
+}
+
+class _ChatMessageBubble extends StatelessWidget {
+  const _ChatMessageBubble({
+    required this.body,
+    required this.sentAt,
+    required this.outgoing,
+    this.status = '',
+    this.retryButton,
+  });
+
+  final String body;
+  final String sentAt;
+  final bool outgoing;
+  final String status;
+  final Widget? retryButton;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final time = DateTime.tryParse(
+      sentAt,
+    )?.toUtc().add(const Duration(hours: 9));
+    final timestamp = time == null
+        ? ''
+        : '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+    return Semantics(
+      label: outgoing ? '내가 보낸 메시지' : '받은 메시지',
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: LayoutBuilder(
+          builder: (context, constraints) => Align(
+            alignment: outgoing ? Alignment.centerRight : Alignment.centerLeft,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.8),
+              child: Column(
+                crossAxisAlignment: outgoing
+                    ? CrossAxisAlignment.end
+                    : CrossAxisAlignment.start,
+                children: [
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: outgoing
+                          ? colors.primaryContainer
+                          : colors.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      child: Text(
+                        body,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: outgoing
+                              ? colors.onPrimaryContainer
+                              : colors.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (timestamp.isNotEmpty)
+                    Text(timestamp, style: theme.textTheme.bodySmall),
+                  if (status.isNotEmpty)
+                    Text(status, style: theme.textTheme.bodySmall),
+                  if (retryButton != null) retryButton!,
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -22,14 +22,22 @@ extension DriverScreens on _WorkflowShellState {
       if(registrationStep==4&&!choiceValue('consent').contains('yes')){message('가입 신청 동의를 확인해 주세요.');return;}
       if(registrationStep==4&&!developmentSession){
         if(widget.backend==null){message('서버 연결 후 가입 신청을 제출할 수 있습니다.');return;}
-        final profile=_registrationProfile({...s.draft,...values(keys)});
+        final profile=_registrationProfile({...s.draft,...registrationValues(keys)});
         if(await command('drivers/register',{'profile':profile,'consent':true},(){})){signedIn=true;go('home');unawaited(afterAuthentication());}return;
       }
-      if(await act((){s.draft.addAll(values(keys));if(registrationStep==1&&sdkOnlySession){s.profile['name']=value('name');s.displayNames[text(s.account!,'userId')]=value('name');}if(registrationStep==3){s.draft.remove('otherRegion');s.draft.remove('otherEquipment');for(final key in ['specialties','regions','equipment'])s.draft[key]=choiceValue(key).toList();}if(registrationStep==4){s.data['account']=<String,dynamic>{'status':'승인 대기','profile':_registrationProfile(s.draft)};s.data['draft']=<String,dynamic>{};}},operation:'register')){if(registrationStep<4)refresh(()=>registrationStep++);else{signedIn=true;go('home');}}
-    }),if(registrationStep>1)button('이전',()async{if(await act(()=>s.draft.addAll(values(keys))))refresh(()=>registrationStep--);},secondary:true),button('로그아웃',logout,secondary:true)]);
+      if(await act((){s.draft.addAll(registrationValues(keys));if(registrationStep==1&&sdkOnlySession){s.profile['name']=value('name');s.displayNames[text(s.account!,'userId')]=value('name');}if(registrationStep==3){s.draft.remove('otherRegion');s.draft.remove('otherEquipment');for(final key in ['specialties','regions','equipment'])s.draft[key]=choiceValue(key).toList();}if(registrationStep==4){s.data['account']=<String,dynamic>{'status':'승인 대기','profile':_registrationProfile(s.draft)};s.data['draft']=<String,dynamic>{};}},operation:'register')){if(registrationStep<4)refresh(()=>registrationStep++);else{signedIn=true;go('home');}}
+    }),if(registrationStep>1)button('이전',()async{if(await act(()=>s.draft.addAll(registrationValues(keys))))refresh(()=>registrationStep--);},secondary:true),button('로그아웃',logout,secondary:true)]);
   }
   Widget availabilityBox()=>box([Row(children:[heading('작업 가능 상태'),const Spacer(),pill(text(s.data,'availability'))]),tabs(['대기','휴식'],text(s.data,'availability'),(v){if(v!=s.data['availability'])unawaited(changeAvailability(v));}),notice(s.data['availability']=='대기'?(developmentSession?'배차 조건을 만족하면 후보로 반영됩니다.':'대기 상태에서 최근 5분 안의 위치가 서버에 있어야 배차 후보가 됩니다. 앱을 켜 두면 위치를 자동으로 갱신합니다.'):'휴식 중에는 신규 배차를 받지 않습니다.')]);
-  Widget locationBox()=>box([heading('현재 위치'),small(text(s.data,'location','미확인')),if(s.data['availability']=='대기')small(locationSubscription==null?'위치 자동 갱신: 꺼짐':'위치 자동 갱신: 켜짐'),if(locationError.isNotEmpty)notice(locationError,error:true),button('위치 권한 요청 · 현재 위치 확인',requestLocation,secondary:true),button('대기 중 위치 갱신 켜기',startLocationUpdates,secondary:true)]);
+  Widget locationBox() => box([
+    heading('현재 위치'),
+    small(text(s.data, 'location', '미확인')),
+    if (s.data['availability'] == '대기')
+      small('위치 자동 갱신: ${locationError.isNotEmpty ? '확인 필요' : locationSubscription == null ? '꺼짐' : '켜짐'}'),
+    if (locationError.isNotEmpty) notice(locationError, error: true),
+    button('위치 권한 요청 · 현재 위치 확인', requestLocation, secondary: true),
+    button('대기 중 위치 갱신 켜기', startLocationUpdates, secondary: true),
+  ]);
   Widget driverHome(){if(widget.backend is DriverOnboardingBackend&&!developmentSession)return stack([heading('${text(s.profile,'name','기사')}님, 안녕하세요'),availabilityBox(),locationBox(),homeLink('배차 요청 내역','requests'),link('내 작업','jobs'),link('나의 작업 통계','stats')]);final completed=s.jobs.where((j)=>j['status']=='작업 완료'&&text(j,'completed').startsWith(nowIso().substring(0,7))).length;final ongoing=s.jobs.where((j)=>j['assigned']==true&&AppStore.workStates.contains(j['status'])).toList();return stack([heading('${text(s.profile,'name','기사')}님, 안녕하세요'),availabilityBox(),locationBox(),box([heading('이번 달 작업 요약'),Wrap(spacing:24,children:[kv('완료','$completed건'),kv('진행 중','${ongoing.length}건'),kv('취소','${s.jobs.where((j)=>j['status']=='배차 취소').length}건')]),link('상세 통계','stats')]),heading('현재 배정된 작업'),for(final j in ongoing)jobCard(j),if(ongoing.isEmpty)empty('현재 배정된 작업이 없습니다.'),homeLink('배차 요청 내역','requests'),]);}
   Widget driverJobs()=>widget.backend is DriverOnboardingBackend&&!developmentSession?stack([link('배차 요청 내역','requests'),link('지난 작업','work-history'),_ConnectedWorkflow(api:api,operation:'driver/works',reload:connectedReload,onOpen:(workId)=>go('work',item:workId))]):stack([tabs(['진행 중','완료','취소'],jobFilter,(v)=>jobFilter=v),link('배차 요청 내역','requests'),for(final j in s.jobs.where((j)=>jobFilter=='완료'?j['status']=='작업 완료':jobFilter=='취소'?j['status']=='배차 취소':j['assigned']==true&&AppStore.workStates.contains(j['status'])))jobCard(j),if(s.jobs.isEmpty)empty('작업 내역이 없습니다.')]);
   Widget driverRequests()=>widget.backend is DriverOnboardingBackend&&!developmentSession?_ConnectedWorkflow(api:api,operation:'driver/offers',reload:connectedReload,onOpen:(offerId)=>go('server-offer',item:offerId)):stack([tabs(['대기','수락','거절'],requestFilter,(v)=>requestFilter=v),for(final j in s.jobs.where((j)=>requestFilter=='대기'?j['status']=='응답 대기':requestFilter=='거절'?j['status']=='거절':j['assigned']==true||j['status']=='배차 취소'))jobCard(j),if(s.jobs.isEmpty)empty('배차 요청이 없습니다.')]);
@@ -43,6 +51,135 @@ extension DriverScreens on _WorkflowShellState {
   }
   Widget driverStatistics(){final list=s.jobs.where((j)=>text(j,j['completed']!=null?'completed':j['cancelAt']!=null?'cancelAt':'created').startsWith(month)).toList();final done=list.where((j)=>j['status']=='작업 완료').toList();final byType=<String,int>{};for(final j in done){byType[text(j,'type')]=(byType[text(j,'type')]??0)+1;}void shift(int delta){final d=DateTime.parse('$month-01');final next=DateTime(d.year,d.month+delta);refresh(()=>month='${next.year}-${next.month.toString().padLeft(2,'0')}');}return stack([Row(children:[IconButton(onPressed:()=>shift(-1),icon:const Icon(Icons.chevron_left)),Expanded(child:Center(child:heading(month))),IconButton(onPressed:()=>shift(1),icon:const Icon(Icons.chevron_right))]),if(widget.backend is DriverOnboardingBackend&&!developmentSession)_ConnectedWorkflow(api:api,operation:'driver/statistics',threadId:month,reload:connectedReload) else ...[box([heading('월별 작업 현황'),Wrap(spacing:24,children:[kv('배정','${list.where((j)=>j['assigned']==true||j['cancelAt']!=null).length}건'),kv('완료','${done.length}건'),kv('취소','${list.where((j)=>j['status']=='배차 취소').length}건')])]),box([heading('전문 분야별 완료 건수'),for(final item in byType.entries)kv(item.key,'${item.value}건 · ${done.isEmpty?0:(item.value/done.length*100).round()}%')]),heading('작업 내역'),for(final j in list)jobCard(j),if(list.isEmpty)empty('해당 월의 작업 내역이 없습니다.')]]);}
   Widget driverMore()=>stack([box([heading(text(s.profile,'name','기사')),small(text(s.profile,'phone')),menu('내 정보 수정','settings',item:'profile'),menu('사업자 정보','settings',item:'business'),menu('전문 분야 및 활동 지역','settings',item:'work'),menu('보유 장비 관리','settings',item:'equipment'),menu('개인정보 · 정산 정보','settings',item:'bank'),menu('알림 설정','settings',item:'notifications'),menu('나의 작업 통계','stats'),menu('알림','notifications'),menu('회원 탈퇴','withdraw')]),button('로그아웃',logout,secondary:true)]);
-  Widget withdrawPage(){final blocked=s.jobs.any((j)=>j['assigned']==true&&AppStore.workStates.contains(j['status']));return stack([heading('탈퇴 전 확인해 주세요.'),notice(blocked?'진행 중인 작업이 있어 탈퇴할 수 없습니다.':'탈퇴 후 해당 계정으로 로그인하거나 배차를 받을 수 없습니다.'),if(blocked)link('작업목록 확인','jobs')else button('회원 탈퇴',()async{if(await confirm('정말 탈퇴할까요?')&&await command('drivers/withdraw',{},s.withdraw)){await closeSession();if(mounted)go('login',replace:true);}},danger:true)]);}
+  Widget withdrawPage() {
+    final blocked =
+        developmentSession &&
+        s.jobs.any(
+          (job) =>
+              job['assigned'] == true &&
+              AppStore.workStates.contains(job['status']),
+        );
+    return stack([
+      heading('탈퇴 전 확인해 주세요.'),
+      if (blocked) ...[
+        notice('진행 중인 작업이 있어 탈퇴할 수 없습니다.', error: true),
+        link('내 작업 확인', 'jobs'),
+      ] else ...[
+        notice('탈퇴 후 해당 계정으로 로그인하거나 배차를 받을 수 없습니다. 미완료 작업이 있으면 탈퇴할 수 없습니다.'),
+        button('회원 탈퇴', _withdrawDriver, danger: true),
+      ],
+    ]);
+  }
+
+  Future<void> _withdrawDriver() async {
+    final driverId = s.account?['driverId'];
+    final version = s.account?['version'];
+    if (busy || !await confirm('정말 탈퇴할까요?')) return;
+    if (!mounted ||
+        busy ||
+        !signedIn ||
+        page != 'withdraw' ||
+        s.account?['status'] != '활성' ||
+        driverId != s.account?['driverId']) {
+      return;
+    }
+    if (developmentSession) {
+      if (await act(s.withdraw)) await _finishWithdrawal('회원 탈퇴가 완료되었습니다.');
+      return;
+    }
+
+    const versionChanged = '최신 가입 정보를 확인한 뒤 탈퇴를 다시 확인해 주세요.';
+    if (version is! int || version < 1 || version != s.account?['version']) {
+      message(versionChanged);
+      await refreshState();
+      return;
+    }
+
+    const operation = 'drivers/withdraw';
+    final retryKey = '$operation/$driverId/$version';
+    final requestId = retryKeys.putIfAbsent(retryKey, uid);
+    final sessionVersion = ++stateVersion;
+    var refreshAccount = false;
+    refresh(() => busy = true);
+    ScaffoldMessenger.of(context).clearSnackBars();
+    try {
+      final response = await api.call(operation, {
+        'expectedVersion': version,
+        'confirmed': true,
+        'requestId': requestId,
+      });
+      if (!mounted || sessionVersion != stateVersion) return;
+      if (response['accountStatus'] != 'WITHDRAWN') {
+        throw const ServiceFailure(0, '탈퇴 결과를 확인하지 못했습니다. 다시 시도해 주세요.');
+      }
+      await _finishWithdrawal('회원 탈퇴가 완료되었습니다.');
+    } on ServiceFailure catch (error) {
+      if (!mounted || sessionVersion != stateVersion || error.status == 499) {
+        return;
+      }
+      if (error.code == 'OPERATION_IN_PROGRESS') {
+        message('탈퇴 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요.');
+        return;
+      }
+      if (error.status >= 400 && error.status < 500) retryKeys.remove(retryKey);
+      if (error.status == 401) {
+        await _finishWithdrawal('인증이 만료되었습니다. 다시 로그인해 주세요.');
+      } else if (error.code == 'WITHDRAWAL_BLOCKED_ACTIVE_WORK') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('진행 중인 작업이 있어 탈퇴할 수 없습니다.'),
+            action: SnackBarAction(
+              label: '내 작업 확인',
+              onPressed: () {
+                if (mounted && signedIn && s.account?['driverId'] == driverId) {
+                  go('jobs');
+                }
+              },
+            ),
+          ),
+        );
+      } else if (error.code == 'VERSION_CONFLICT') {
+        refreshAccount = true;
+        message(versionChanged);
+      } else {
+        failure(error);
+      }
+    } catch (error) {
+      if (sessionVersion == stateVersion) failure(error);
+    } finally {
+      if (mounted) {
+        refresh(() => busy = false);
+        if (refreshAccount) await refreshState();
+        drainPending();
+      }
+    }
+  }
+
+  Future<void> _finishWithdrawal(String feedback) async {
+    try {
+      // Withdrawal and an expired session both require local device cleanup.
+      await closeSession(unregisterDevice: false);
+    } finally {
+      if (!developmentSession) {
+        try {
+          await driverAuth.signOut();
+        } catch (_) {}
+      }
+      if (mounted) {
+        developmentSession = false;
+        locationError = pushStatus = '';
+        lastLocationSentAt = null;
+        history.clear();
+        for (final field in fields.values) {
+          field.dispose();
+        }
+        fields.clear();
+        selections.clear();
+        go('login', replace: true);
+        message(feedback);
+      }
+    }
+  }
+
   Widget driverPage(){switch(page){case 'home':return driverHome();case 'jobs':return driverJobs();case 'server-offer':return _ConnectedWorkflow(api:api,operation:'driver/offer',threadId:id,reload:connectedReload,onOpen:(workId)=>go('work',item:workId));case 'work-history':return _ConnectedWorkflow(api:api,operation:'driver/history',reload:connectedReload,onOpen:(workId)=>go('work',item:workId));case 'server-report':return _ConnectedWorkflow(api:api,operation:'work/report-detail',threadId:id,reload:connectedReload);case 'work':return _ConnectedWorkflow(key:ValueKey('work/$id'),api:api,operation:'driver/work',threadId:id,reload:connectedReload,onOpen:(report)=>go('server-report',item:report));case 'requests':return driverRequests();case 'request':return driverRequest();case 'detail':return driverDetail();case 'cancel':return reasonForm(false);case 'revisit':return reasonForm(true);case 'report':return driverReport();case 'stats':return driverStatistics();case 'more':return driverMore();case 'settings':return genericSettings();case 'chat':return chatScreen();case 'withdraw':return withdrawPage();case 'notifications':return stack([for(final j in s.jobs)menu(text(j,'title'),j['status']=='응답 대기'?'request':'detail',item:text(j,'id'),subtitle:text(j,'status'))]);default:return driverHome();}}
 }

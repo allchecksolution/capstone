@@ -144,6 +144,7 @@ class HttpFrontendBackend implements FrontendBackend {
           'ACCOUNT_DISABLED'=>'비활성화된 계정입니다. 최초 관리자에게 문의해 주세요.',
           'BUSINESS_INFO_INVALID'=>'사업자등록번호·개업일자·대표자명을 확인해 주세요. 계속사업자만 신청할 수 있습니다.',
           'BUSINESS_VERIFICATION_UNAVAILABLE'=>'사업자 확인 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.',
+          'PHOTO_STORAGE_UNAVAILABLE'=>'작업 사진 저장소에 연결할 수 없습니다. 잠시 후 보고서 제출을 다시 시도해 주세요.',
           _=>null,
         };
         throw ServiceFailure(response.statusCode, businessMessage??switch(response.statusCode) {

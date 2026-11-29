@@ -38,7 +38,7 @@ class SgisConfig {
         require(serviceId.isNotBlank() && secret.isNotBlank() && connectTimeout.isPositive && requestTimeout.isPositive)
         val http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).connectTimeout(connectTimeout).build()
         val factory = JdkClientHttpRequestFactory(http).apply { setReadTimeout(requestTimeout) }
-        return SgisConnection(RestClient.builder().baseUrl("https://sgisapi.kostat.go.kr/OpenAPI3").requestFactory(factory).build(), serviceId, secret, http)
+        return SgisConnection(RestClient.builder().baseUrl("https://sgisapi.mods.go.kr/OpenAPI3").requestFactory(factory).build(), serviceId, secret, http)
     }
 }
 
@@ -58,7 +58,8 @@ class SgisGeocoder(private val connections: ObjectProvider<SgisConnection>, priv
             if (response.path("errCd").asInt(Int.MIN_VALUE) != 0) throw BusinessException(OperationsErrorCode.GEOCODER_UNAVAILABLE)
             val result = response.path("result")
             val rows = result.path("resultdata")
-            if (result.path("totalcount").asString("") != "1" || result.path("matching").asString("") != "1" || !rows.isArray || rows.size() != 1) throw BusinessException(OperationsErrorCode.SITE_NOT_RESOLVED)
+            // SGIS의 현재 지오코딩 계약에서 matching=0은 완전 일치다.
+            if (result.path("totalcount").asString("") != "1" || result.path("matching").asString("") != "0" || !rows.isArray || rows.size() != 1) throw BusinessException(OperationsErrorCode.SITE_NOT_RESOLVED)
             val row = rows[0]
             if (row.path("addr_type").asString("") != "6") throw BusinessException(OperationsErrorCode.SITE_NOT_RESOLVED)
             fun text(field: String) = row.path(field).asString("").takeIf { it.isNotBlank() && it != "null" }

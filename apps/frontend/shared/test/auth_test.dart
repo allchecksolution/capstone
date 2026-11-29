@@ -98,11 +98,14 @@ void main() {
 
     await fillRegistration(tester, {
       'name': '기사', 'phone': '010-1234a가-5678',
-      'email': 'driver@gm', 'addressDetail': '101동 202호', 'vehicle': '12가3456',
+      'email': 'driver@gm', 'addressDetail': '101동 202호', 'vehicle': ' 12 가\t3456\u00a0',
     });
     expect(value('phone'), '01012345678');
+    expect(value('vehicle'), '12가3456');
     await tapText(tester, '@gmail.com');
-    expect(value('email'), 'driver@gmail.com');
+    expect(value('email'), 'driver');
+    expect(value('emailDomain'), 'gmail.com');
+    await fillRegistration(tester, {'emailDomain': 'example.org'});
     await selectAddress();
     expect(value('address'), '서울특별시 테스트로 1');
     expect(value('addressDetail'), '101동 202호');
@@ -129,7 +132,8 @@ void main() {
     });
     expect(value('bankAccount'), '123456');
     await tapText(tester, '@naver.com');
-    expect(value('taxEmail'), 'tax@naver.com');
+    expect(value('taxEmail'), 'tax');
+    expect(value('taxEmailDomain'), 'naver.com');
     await tapText(tester, '입력 정보 확인 및 가입 신청에 동의합니다.');
     const overlongAccount = '1234567890123456789012345678901';
     await fillRegistration(tester, {'bankAccount': overlongAccount});
@@ -141,6 +145,9 @@ void main() {
     await fillRegistration(tester, {'bankAccount': '123456'});
     await tapText(tester, '가입 신청');
     expect(backend.state['account']['profile']['bankAccount'], '123456');
+    expect(backend.state['account']['profile']['vehicle'], '12가3456');
+    expect(backend.state['account']['profile']['email'], 'driver@example.org');
+    expect(backend.state['account']['profile']['taxEmail'], 'tax@naver.com');
     expect(backend.state['account']['profile']['address'], '서울특별시 테스트로 1 101동 202호');
     expect(backend.state['account']['profile']['companyAddress'], '서울특별시 테스트로 2 3층 302호');
     await tester.pumpWidget(const SizedBox());
@@ -390,6 +397,13 @@ void main() {
     await tester.tap(find.text('계속'));await tester.pumpAndSettle();
     expect(find.byType(NavigationBar),findsOneWidget);
     expect(find.text('승인된 기사님, 안녕하세요'),findsOneWidget);
+    await tapText(tester, '더보기');
+    await tapText(tester, '사업자 정보');
+    for (final label in ['사업자등록번호', '사업체명', '대표자명', '회사 대표번호', '업태', '종목', '사업장 주소']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    expect(find.text('businessNumber'), findsNothing);
+    expect(find.text('companyAddress'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 

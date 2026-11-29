@@ -58,6 +58,15 @@ run "recording_policy" {
     error_message = "The recording object policy must not grant deletion, ACL, or bucket administration."
   }
   assert {
+    condition = (
+      jsondecode(aws_iam_policy.recordings.policy).Statement[1].Sid == "WorkPhotoObjects" &&
+      jsondecode(aws_iam_policy.recordings.policy).Statement[1].Effect == "Allow" &&
+      toset(jsondecode(aws_iam_policy.recordings.policy).Statement[1].Action) == toset(["s3:GetObject", "s3:PutObject"]) &&
+      jsondecode(aws_iam_policy.recordings.policy).Statement[1].Resource == "${aws_s3_bucket.private_media.arn}/operations/works/*"
+    )
+    error_message = "The EC2 role may only read and write work photo objects under operations/works/."
+  }
+  assert {
     condition     = output.backend_environment.RECEPTION_RECORDING_BUCKET == var.bucket_name && output.backend_environment.S3_REGION == var.aws_region
     error_message = "Terraform outputs must match the common SDK and reception bucket bindings."
   }

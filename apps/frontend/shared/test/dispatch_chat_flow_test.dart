@@ -1,10 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:allcheck_ui/allcheck_ui.dart';
+import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 http.Response jsonResponse(Object body, [int status = 200]) => http.Response(
   jsonEncode(body),
@@ -87,11 +92,50 @@ Map<String, dynamic> work({String? phone = '010-1234-5678'}) => {
 };
 
 class DeviceLogin implements DriverAuth {
+  int signOuts = 0;
+
   @override
   Future<KakaoIdentity?> signIn() async =>
       const KakaoIdentity(userId: 'test', accessToken: 'provider-token');
   @override
-  Future<void> signOut() async {}
+  Future<void> signOut() async {
+    signOuts++;
+  }
+}
+
+class WorkPhotoPicker extends FileSelectorPlatform {
+  List<XFile> selection = [];
+
+  @override
+  Future<List<XFile>> openFiles({
+    List<XTypeGroup>? acceptedTypeGroups,
+    String? initialDirectory,
+    String? confirmButtonText,
+  }) async => selection;
+}
+
+class WithdrawalPush implements AppPush {
+  int deletions = 0;
+
+  @override
+  Stream<AppAlert> get received => const Stream.empty();
+  @override
+  Stream<AppAlert> get opened => const Stream.empty();
+  @override
+  Stream<String> get tokens => const Stream.empty();
+  @override
+  Future<AppAlert?> start() async => null;
+  @override
+  Future<String> requestPermission() async => 'authorized';
+  @override
+  Future<String?> token() async => 'device-token';
+  @override
+  Future<void> deleteToken() async {
+    deletions++;
+  }
+
+  @override
+  Future<void> dispose() async {}
 }
 
 Future<void> tapText(WidgetTester tester, String text) async {
@@ -106,13 +150,20 @@ Future<void> tapText(WidgetTester tester, String text) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> signInDriver(WidgetTester tester, FrontendBackend backend) async {
+Future<void> signInDriver(
+  WidgetTester tester,
+  FrontendBackend backend, {
+  AppStore? store,
+  DriverAuth? auth,
+  AppPush? push,
+}) async {
   await tester.pumpWidget(
     AllcheckApp(
       role: AppRole.driver,
-      store: AppStore(AppRole.driver),
+      store: store ?? AppStore(AppRole.driver),
       backend: backend,
-      driverAuth: DeviceLogin(),
+      driverAuth: auth ?? DeviceLogin(),
+      push: push,
     ),
   );
   await tapText(tester, '카카오 로그인');
@@ -135,6 +186,212 @@ Future<void> signInAdmin(WidgetTester tester, FrontendBackend backend) async {
 }
 
 void main() {
+  testWidgets(
+    'withdraws the driver only after confirmation and clears the session',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = AppStore(AppRole.driver);
+      final auth = DeviceLogin();
+      final push = WithdrawalPush();
+      final requests = <http.Request>[];
+      var withdrawn = false;
+      final backend = DriverOnboardingBackend(
+        'https://api.example.com',
+        client: MockClient((request) async {
+          requests.add(request);
+          final path = request.url.path;
+          if (path.startsWith('/api/v1/push-devices/')) return jsonResponse({});
+          if (path == '/api/v1/drivers/me/withdrawal') {
+            withdrawn = true;
+            return jsonResponse({
+              'driverId': 101,
+              'accountStatus': 'WITHDRAWN',
+              'withdrawnAt': '2026-11-28T01:00:00Z',
+            });
+          }
+          return switch (path) {
+            '/api/v1/auth/sessions/kakao' =>
+              withdrawn
+                  ? jsonResponse({'code': 'ACCOUNT_DISABLED'}, 403)
+                  : kakaoTokens(),
+            '/api/v1/drivers/me/registration' => jsonResponse(
+              registration('ACTIVATED'),
+            ),
+            '/api/v1/drivers/me/availability' => jsonResponse({
+              'availability': 'UNAVAILABLE',
+            }),
+            _ => throw StateError('Unexpected request ${request.method} $path'),
+          };
+        }),
+      );
+      addTearDown(backend.close);
+      await signInDriver(tester, backend, store: store, auth: auth, push: push);
+      await tapText(tester, '더보기');
+      await tapText(tester, '회원 탈퇴');
+      await tapText(tester, '회원 탈퇴');
+      await tapText(tester, '취소');
+      expect(
+        requests.where((r) => r.url.path.endsWith('/withdrawal')),
+        isEmpty,
+      );
+      expect(auth.signOuts, 0);
+
+      await tapText(tester, '회원 탈퇴');
+      await tapText(tester, '확인');
+
+      final request = requests.singleWhere(
+        (r) => r.url.path.endsWith('/withdrawal'),
+      );
+      expect(request.url.path, '/api/v1/drivers/me/withdrawal');
+      expect(request.method, 'POST');
+      expect(request.headers['Authorization'], 'Bearer driver-token');
+      expect(request.headers['Idempotency-Key'], isNotEmpty);
+      expect(jsonDecode(request.body), {
+        'expectedVersion': 2,
+        'confirmed': true,
+      });
+      expect(store.account, isNull);
+      expect(auth.signOuts, 1);
+      expect(push.deletions, 1);
+      expect(
+        requests
+            .where((r) => r.url.path.startsWith('/api/v1/push-devices/'))
+            .map((r) => r.method),
+        ['PUT'],
+      );
+      expect(requests.where((r) => r.url.path.endsWith('/logout')), isEmpty);
+      expect(find.text('회원 탈퇴가 완료되었습니다.'), findsOneWidget);
+      expect(find.byIcon(Icons.chevron_left), findsNothing);
+      expect(find.text('카카오 로그인'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 5));
+      await tapText(tester, '카카오 로그인');
+      await tapText(tester, '계속');
+      expect(find.textContaining('비활성화된 계정'), findsOneWidget);
+      expect(store.account, isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'an unfinished server work blocks withdrawal and links to its list',
+    (tester) async {
+      final store = AppStore(AppRole.driver);
+      final auth = DeviceLogin();
+      final backend = DriverOnboardingBackend(
+        'https://api.example.com',
+        client: MockClient(
+          (request) async => switch (request.url.path) {
+            '/api/v1/auth/sessions/kakao' => kakaoTokens(),
+            '/api/v1/drivers/me/registration' => jsonResponse(
+              registration('ACTIVATED'),
+            ),
+            '/api/v1/drivers/me/availability' => jsonResponse({
+              'availability': 'UNAVAILABLE',
+            }),
+            '/api/v1/drivers/me/withdrawal' => jsonResponse({
+              'code': 'WITHDRAWAL_BLOCKED_ACTIVE_WORK',
+            }, 409),
+            '/api/v1/drivers/me/works' => jsonResponse({
+              'items': [work()],
+            }),
+            _ => throw StateError('Unexpected request ${request.url.path}'),
+          },
+        ),
+      );
+      addTearDown(backend.close);
+      await signInDriver(tester, backend, store: store, auth: auth);
+      expect(store.jobs, isEmpty);
+      await tapText(tester, '더보기');
+      await tapText(tester, '회원 탈퇴');
+      await tapText(tester, '회원 탈퇴');
+      await tapText(tester, '확인');
+
+      expect(find.text('진행 중인 작업이 있어 탈퇴할 수 없습니다.'), findsOneWidget);
+      expect(store.account?['status'], '활성');
+      expect(auth.signOuts, 0);
+      await tapText(tester, '내 작업 확인');
+      expect(find.text('서울 강남구 테스트로 1'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'withdrawal refreshes stale versions and keeps the key on an uncertain retry',
+    (tester) async {
+      final store = AppStore(AppRole.driver);
+      final auth = DeviceLogin();
+      final attempts = <http.Request>[];
+      var version = 2;
+      final backend = DriverOnboardingBackend(
+        'https://api.example.com',
+        client: MockClient((request) async {
+          switch (request.url.path) {
+            case '/api/v1/auth/sessions/kakao':
+              return kakaoTokens();
+            case '/api/v1/drivers/me/registration':
+              return jsonResponse({
+                ...registration('ACTIVATED'),
+                'version': version,
+              });
+            case '/api/v1/drivers/me/availability':
+              return jsonResponse({'availability': 'UNAVAILABLE'});
+            case '/api/v1/drivers/me/withdrawal':
+              attempts.add(request);
+              if (attempts.length == 1) {
+                version++;
+                return jsonResponse({'code': 'VERSION_CONFLICT'}, 409);
+              }
+              if (attempts.length == 2) {
+                throw http.ClientException('connection lost');
+              }
+              if (attempts.length == 3) {
+                return jsonResponse({'code': 'OPERATION_IN_PROGRESS'}, 409);
+              }
+              return jsonResponse({}, 401);
+            case '/api/v1/auth/tokens/refresh':
+              return jsonResponse({'code': 'REFRESH_TOKEN_INVALID'}, 401);
+            default:
+              throw StateError('Unexpected request ${request.url.path}');
+          }
+        }),
+      );
+      addTearDown(backend.close);
+      await signInDriver(tester, backend, store: store, auth: auth);
+      await tapText(tester, '더보기');
+      await tapText(tester, '회원 탈퇴');
+
+      for (var attempt = 0; attempt < 4; attempt++) {
+        await tapText(tester, '회원 탈퇴');
+        await tapText(tester, '확인');
+        expect(attempts.length, attempt + 1);
+        if (attempt < 3) {
+          expect(store.account?['version'], 3);
+          expect(auth.signOuts, 0);
+        }
+        if (attempt == 0) {
+          expect(find.text('최신 가입 정보를 확인한 뒤 탈퇴를 다시 확인해 주세요.'), findsOneWidget);
+        }
+      }
+
+      expect(attempts.map((r) => jsonDecode(r.body)['expectedVersion']), [
+        2,
+        3,
+        3,
+        3,
+      ]);
+      final keys = attempts.map((r) => r.headers['Idempotency-Key']).toList();
+      expect(keys.first, isNot(keys[1]));
+      expect(keys.skip(1).toSet(), {keys[1]});
+      expect(find.text('카카오 로그인'), findsOneWidget);
+      expect(find.text('회원 탈퇴가 완료되었습니다.'), findsNothing);
+      expect(find.text('인증이 만료되었습니다. 다시 로그인해 주세요.'), findsOneWidget);
+      expect(store.account, isNull);
+      expect(auth.signOuts, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('offer detail acknowledges delivery and opens accepted work', (
     tester,
   ) async {
@@ -194,6 +451,7 @@ void main() {
     'work photos use only the signed headers and verified IDs in the report',
     () async {
       final calls = <String>[];
+      var storageAvailable = false;
       final backend = DriverOnboardingBackend(
         'https://api.example.com',
         client: MockClient((r) async {
@@ -216,6 +474,9 @@ void main() {
                 'checksum',
               });
               expect(base64Decode(body['checksum']['value']).length, 32);
+              if (!storageAvailable) {
+                return jsonResponse({'code': 'PHOTO_STORAGE_UNAVAILABLE'}, 503);
+              }
               return jsonResponse({
                 'workId': 'work_1',
                 'phase': 'BEFORE',
@@ -249,14 +510,26 @@ void main() {
       );
       addTearDown(backend.close);
       await backend.call('auth/kakao', {'accessToken': 'kakao'});
-      final photo = await backend.call('work/photo', {
+      final photoRequest = <String, dynamic>{
         'workId': 'work_1',
         'requestId': 'reserve',
         'bytes': [255, 216, 255],
         'contentType': 'image/jpeg',
         'phase': 'BEFORE',
         'filename': 'before.jpg',
-      });
+      };
+      await expectLater(
+        backend.call('work/photo', photoRequest),
+        throwsA(
+          isA<ServiceFailure>().having(
+            (error) => error.message,
+            'message',
+            '작업 사진 저장소에 연결할 수 없습니다. 잠시 후 보고서 제출을 다시 시도해 주세요.',
+          ),
+        ),
+      );
+      storageAvailable = true;
+      final photo = await backend.call('work/photo', photoRequest);
       await backend.call('work/submit', {
         'workId': 'work_1',
         'requestId': 'submit',
@@ -479,7 +752,166 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('work list reloads after statistics and on app bar refresh', (
+  testWidgets(
+    'report submission uploads only retained photos and retries unfinished uploads',
+    (tester) async {
+      final originalPicker = FileSelectorPlatform.instance;
+      final picker = WorkPhotoPicker();
+      FileSelectorPlatform.instance = picker;
+      addTearDown(() => FileSelectorPlatform.instance = originalPicker);
+      XFile photo(String filename) =>
+          XFile.fromData(Uint8List.fromList([255, 216, 255]), path: filename);
+      final detail = {
+        ...work(),
+        'workStatus': 'IN_PROGRESS',
+        'version': 4,
+        'canSubmitReport': true,
+      };
+      final reservations = <String, List<String>>{};
+      final uploaded = <String>[];
+      final reports = <Map<String, dynamic>>[];
+      final backend = DriverOnboardingBackend(
+        'https://api.example.com',
+        client: MockClient((request) async {
+          switch (request.url.path) {
+            case '/api/v1/auth/sessions/kakao':
+              return kakaoTokens();
+            case '/api/v1/drivers/me/availability':
+              return jsonResponse({
+                'availability': 'UNAVAILABLE',
+                'accountStatus': 'ACTIVATED',
+              });
+            case '/api/v1/drivers/me/works':
+              return jsonResponse({
+                'items': [detail],
+              });
+            case '/api/v1/works/wrk_1':
+              return jsonResponse(
+                reports.isEmpty
+                    ? detail
+                    : {
+                        ...detail,
+                        'workStatus': 'WORK_DONE',
+                        'canTransition': false,
+                        'canSubmitReport': false,
+                      },
+              );
+            case '/api/v1/works/wrk_1/photos/upload-requests':
+              final body = jsonDecode(request.body) as Map<String, dynamic>;
+              final name = body['originalFilename'] as String;
+              final id = name.replaceFirst('.jpg', '');
+              final keys = reservations.putIfAbsent(id, () => []);
+              keys.add(request.headers['Idempotency-Key']!);
+              if (id == 'after-3' && keys.length == 1) {
+                return jsonResponse({'code': 'PHOTO_STORAGE_UNAVAILABLE'}, 503);
+              }
+              return jsonResponse({
+                'workId': 'wrk_1',
+                'phase': body['phase'],
+                'photoFileId': id,
+                'uploadUrl': 'https://storage.example/$id',
+                'method': 'PUT',
+                'requiredHeaders': {
+                  'Content-Type': ['image/jpeg'],
+                },
+              });
+            case '/api/v1/works/wrk_1/reports':
+              reports.add(jsonDecode(request.body) as Map<String, dynamic>);
+              return jsonResponse({'resourceId': 'report_1'});
+          }
+          if (request.url.host == 'storage.example') {
+            expect(request.method, 'PUT');
+            return http.Response('', 200);
+          }
+          if (request.url.path.endsWith('/completion')) {
+            final id = request.url.pathSegments[5];
+            uploaded.add(id);
+            return jsonResponse({'resourceId': id});
+          }
+          return jsonResponse(registration('ACTIVATED'));
+        }),
+      );
+      addTearDown(backend.close);
+
+      await signInDriver(tester, backend);
+      await tapText(tester, '내 작업');
+      await tapText(tester, '서울 강남구 테스트로 1');
+      picker.selection = [
+        photo('wrong.jpg'),
+        for (var i = 1; i <= 3; i++) photo('before-$i.jpg'),
+      ];
+      await tapText(tester, '작업 전 사진 추가 (0/5)');
+      expect(find.text('작업 전 사진 추가 (4/5)'), findsOneWidget);
+      final remove = find.descendant(
+        of: find.widgetWithText(ListTile, 'wrong.jpg'),
+        matching: find.byTooltip('사진 제외'),
+      );
+      await tester.ensureVisible(remove);
+      await tester.tap(remove);
+      await tester.pumpAndSettle();
+      expect(find.text('wrong.jpg'), findsNothing);
+      expect(find.text('작업 전 사진 추가 (3/5)'), findsOneWidget);
+      picker.selection = [for (var i = 1; i <= 3; i++) photo('after-$i.jpg')];
+      await tapText(tester, '작업 후 사진 추가 (0/5)');
+      expect(find.text('작업 후 사진 추가 (3/5)'), findsOneWidget);
+      expect(reservations, isEmpty);
+      expect(reports, isEmpty);
+
+      const submit = '보고서 제출 · 작업 완료';
+      await tapText(tester, submit);
+      expect(
+        find.text('내용·진단·원 단위 비용과 작업 전후 사진 각 3~5장을 입력해 주세요.'),
+        findsOneWidget,
+      );
+      expect(reservations, isEmpty);
+      for (final entry in {
+        '작업 내용': '테스트 작업',
+        '진단 결과': '테스트 진단',
+        '작업 비용(원)': '1000',
+      }.entries) {
+        final field = find.widgetWithText(TextField, entry.key);
+        await tester.ensureVisible(field);
+        await tester.enterText(field, entry.value);
+      }
+      await tapText(tester, submit);
+      expect(uploaded, [
+        'before-1',
+        'before-2',
+        'before-3',
+        'after-1',
+        'after-2',
+      ]);
+      expect(reports, isEmpty);
+      expect(find.text('작업 후 사진 추가 (3/5)'), findsOneWidget);
+      await tapText(tester, submit);
+      expect(uploaded, [
+        'before-1',
+        'before-2',
+        'before-3',
+        'after-1',
+        'after-2',
+        'after-3',
+      ]);
+      expect(reservations.keys, orderedEquals(uploaded));
+      expect(reservations['after-3'], hasLength(2));
+      expect(reservations['after-3']!.toSet(), hasLength(1));
+      expect(reports, [
+        {
+          'expectedVersion': 4,
+          'workDescription': '테스트 작업',
+          'diagnosis': '테스트 진단',
+          'totalCost': 1000,
+          'beforePhotoIds': ['before-1', 'before-2', 'before-3'],
+          'afterPhotoIds': ['after-1', 'after-2', 'after-3'],
+        },
+      ]);
+      expect(find.text('작업 완료'), findsOneWidget);
+      expect(find.text(submit), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('admin navigation shows page titles and reloads the work list', (
     tester,
   ) async {
     var requestLoads = 0;
@@ -508,7 +940,7 @@ void main() {
                   'requestId': 'req_1',
                   'address': '서울 강남구 테스트로 1',
                   'symptoms': '싱크대 막힘',
-                  'requestStatus': 'DISPATCHING',
+                  'requestStatus': 'COMPLETED',
                 },
               ],
               'page': 1,
@@ -529,16 +961,103 @@ void main() {
     );
     addTearDown(backend.close);
     await signInAdmin(tester, backend);
+    final appBar = find.byType(AppBar);
+    expect(
+      find.descendant(of: appBar, matching: find.text('홈')),
+      findsOneWidget,
+    );
     await tapText(tester, '최근 30일 작업 통계');
+    expect(
+      find.descendant(of: appBar, matching: find.text('작업 통계')),
+      findsOneWidget,
+    );
     expect(find.text('최근 30일 작업 통계 · 한국시간'), findsOneWidget);
     await tester.tap(find.text('작업목록').last);
     await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: appBar, matching: find.text('작업목록')),
+      findsOneWidget,
+    );
     expect(find.text('서울 강남구 테스트로 1'), findsOneWidget);
+    expect(find.text('완료'), findsOneWidget);
     expect(find.text('조회 결과가 없습니다.'), findsNothing);
     expect(requestLoads, 1);
     await tester.tap(find.byTooltip('새로고침'));
     await tester.pumpAndSettle();
     expect(requestLoads, 2);
+    final homeTab = find.descendant(
+      of: find.byType(NavigationBar),
+      matching: find.text('홈'),
+    );
+    await tester.tap(homeTab);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: appBar, matching: find.text('홈')),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('report history shows who changed the cost and when', (
+    tester,
+  ) async {
+    const original = {
+      'workDescription': '테스트 작업',
+      'diagnosis': '테스트 진단',
+      'totalCost': 1000,
+    };
+    final latest = {...original, 'totalCost': 1200};
+    final backend = AdminRestBackend(
+      'https://api.example.com',
+      receptionsFactory: SpringFrontendBackend.withSession,
+      client: MockClient((request) async {
+        switch (request.url.path) {
+          case '/api/v1/auth/sessions/admin':
+            return adminTokens();
+          case '/api/v1/auth/accounts/me':
+            return jsonResponse({'accountId': 1, 'userType': 'ADMIN'});
+          case '/api/v1/reports':
+            return jsonResponse({
+              'items': [
+                {'reportId': 'report_1', 'workId': 'work_2'},
+              ],
+            });
+          case '/api/v1/reports/report_1':
+            return jsonResponse({
+              'reportId': 'report_1',
+              'workId': 'work_2',
+              'original': original,
+              'latest': latest,
+              'revisions': [
+                {
+                  'version': 2,
+                  'adminId': '41',
+                  'revisedAt': '2026-11-29T07:28:00Z',
+                  'reason': '비용 확인',
+                  'before': original,
+                  'after': latest,
+                },
+              ],
+            });
+        }
+        throw StateError('Unexpected \${request.method} \${request.url}');
+      }),
+    );
+    addTearDown(backend.close);
+    await signInAdmin(tester, backend);
+    await tapText(tester, '더보기');
+    await tapText(tester, '작업 보고서');
+    await tapText(tester, 'work_2');
+    expect(find.text('1200'), findsOneWidget);
+    await tapText(tester, '원본 및 수정 이력');
+    expect(find.text('최초 제출 원본'), findsOneWidget);
+    expect(find.text('1000'), findsOneWidget);
+    expect(find.text('수정자 ID'), findsOneWidget);
+    expect(find.text('41'), findsOneWidget);
+    expect(find.text('수정 시각(한국시간)'), findsOneWidget);
+    expect(find.text('2026-11-29 16:28'), findsOneWidget);
+    expect(find.text('비용 확인'), findsOneWidget);
+    expect(find.text('수정 전 1000\n수정 후 1200'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -591,7 +1110,11 @@ void main() {
                 'msg_2' => messages([message(3, '첫 누락 메시지')], next: 'msg_3'),
                 'msg_3' => messages([
                   message(3, '첫 누락 메시지'),
-                  message(4, '최신 메시지'),
+                  {
+                    ...message(4, '최신 메시지'),
+                    'sender': 'ADMIN',
+                    'sentAt': '2026-11-27T15:05:30Z',
+                  },
                 ]),
                 'msg_4' => messages([]),
                 _ => throw StateError('Unexpected cursor $cursor'),
@@ -618,6 +1141,8 @@ void main() {
     await tapText(tester, '테스트 기사');
     await tapText(tester, '기사와 대화하기');
     expect(find.text('도착 예정입니다'), findsOneWidget);
+    expect(find.text('기사 문의'), findsOneWidget);
+    expect(find.text('새로고침'), findsNothing);
     expect(reads, [
       {'lastReadMessageId': 'msg_2'},
     ]);
@@ -636,12 +1161,154 @@ void main() {
       {'lastReadMessageId': 'msg_2'},
     ]);
 
-    await tapText(tester, '새로고침');
+    await tester.tap(find.byTooltip('새로고침'));
+    await tester.pumpAndSettle();
     expect(afterCursors.last, 'msg_4');
     expect(find.text('최신 메시지'), findsOneWidget);
     expect(find.text('첫 누락 메시지'), findsOneWidget);
     expect(find.text('도착 예정입니다'), findsOneWidget);
+    final first = tester.getCenter(find.text('도착 예정입니다'));
+    final recovered = tester.getCenter(find.text('첫 누락 메시지'));
+    final latest = tester.getCenter(find.text('최신 메시지'));
+    expect(first.dy, lessThan(recovered.dy));
+    expect(recovered.dy, lessThan(latest.dy));
+    expect(first.dx, lessThan(latest.dx));
+    expect(find.text('00:05'), findsOneWidget);
+    expect(find.textContaining('2026-11-27T'), findsNothing);
     expect(reads.last, {'lastReadMessageId': 'msg_4'});
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('driver chat aligns own messages right and displays Seoul time', (
+    tester,
+  ) async {
+    final messages = [
+      {
+        'messageId': 'msg_2',
+        'sender': 'DRIVER',
+        'body': '기사 메시지',
+        'sentAt': '2026-11-28T00:09:30+09:00',
+      },
+      {
+        'messageId': 'msg_1',
+        'sender': 'ADMIN',
+        'body': '관리자 메시지',
+        'sentAt': '2026-11-27T14:55:30Z',
+      },
+    ];
+    final backend = DriverOnboardingBackend(
+      'https://api.example.com',
+      client: MockClient((request) async {
+        switch (request.url.path) {
+          case '/api/v1/auth/sessions/kakao':
+            return kakaoTokens();
+          case '/api/v1/drivers/me/registration':
+            return jsonResponse(registration('ACTIVATED'));
+          case '/api/v1/drivers/me/availability':
+            return jsonResponse({'availability': 'UNAVAILABLE'});
+          case '/api/v1/drivers/me/chat/messages':
+            return jsonResponse({
+              'items': request.url.queryParameters.containsKey('after')
+                  ? []
+                  : messages,
+              'readOnly': false,
+            });
+          case '/api/v1/drivers/me/chat/read':
+            expect(jsonDecode(request.body), {'lastReadMessageId': 'msg_2'});
+            return jsonResponse({'lastReadMessageId': 'msg_2'});
+        }
+        throw StateError('Unexpected ${request.method} ${request.url}');
+      }),
+    );
+    addTearDown(backend.close);
+    await signInDriver(tester, backend);
+    await tapText(tester, '문의');
+
+    final incoming = tester.getCenter(find.text('관리자 메시지'));
+    final outgoing = tester.getCenter(find.text('기사 메시지'));
+    expect(incoming.dy, lessThan(outgoing.dy));
+    expect(incoming.dx, lessThan(outgoing.dx));
+    expect(find.text('23:55'), findsOneWidget);
+    expect(find.text('00:09'), findsOneWidget);
+    expect(find.textContaining('2026-'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final usability in ['VALID', 'STALE', 'TIMEOUT']) {
+    testWidgets(
+      'driver location uses Android provider and handles $usability',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        for (final channel in const [
+          MethodChannel('flutter.baseflow.com/geolocator'),
+          MethodChannel('flutter.baseflow.com/geolocator_android'),
+        ]) {
+          messenger.setMockMethodCallHandler(channel, (call) async {
+            switch (call.method) {
+              case 'isLocationServiceEnabled':
+                return true;
+              case 'checkPermission':
+                return 2;
+              case 'getCurrentPosition':
+                expect(call.arguments['forceLocationManager'], isTrue);
+                if (usability == 'TIMEOUT') return Completer<Object?>().future;
+                return {'latitude': 37.5, 'longitude': 127.0, 'accuracy': 10.0};
+            }
+            throw StateError('Unexpected location method ${call.method}');
+          });
+          addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        }
+        final backend = DriverOnboardingBackend(
+          'https://api.example.com',
+          client: MockClient((request) async {
+            switch (request.url.path) {
+              case '/api/v1/auth/sessions/kakao':
+                return kakaoTokens();
+              case '/api/v1/drivers/me/registration':
+                return jsonResponse(registration('ACTIVATED'));
+              case '/api/v1/drivers/me/availability':
+                return jsonResponse({'availability': 'UNAVAILABLE'});
+              case '/api/v1/drivers/me/location':
+                expect(request.method, 'PUT');
+                expect(usability, isNot('TIMEOUT'));
+                return jsonResponse({'locationUsability': usability});
+            }
+            throw StateError('Unexpected ${request.method} ${request.url}');
+          }),
+        );
+        addTearDown(backend.close);
+        await signInDriver(tester, backend);
+        if (usability == 'TIMEOUT') {
+          final locationButton = find.text('위치 권한 요청 · 현재 위치 확인');
+          await tester.ensureVisible(locationButton);
+          await tester.tap(locationButton);
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 16));
+          await tester.pumpAndSettle();
+
+          final warning = find.textContaining('새 위치 신호를 받지 못했습니다.');
+          expect(warning, findsOneWidget);
+          await tapText(tester, '더보기');
+          expect(warning, findsNothing);
+          await tester.pumpWidget(const SizedBox.shrink());
+          return;
+        }
+        await tapText(tester, '위치 권한 요청 · 현재 위치 확인');
+        if (usability == 'VALID') {
+          expect(find.textContaining('갱신됨 · '), findsOneWidget);
+          expect(find.text('현재 위치를 확인했습니다.'), findsOneWidget);
+        } else {
+          expect(find.textContaining('갱신됨 · '), findsNothing);
+          expect(
+            find.textContaining('서버에서 유효한 위치를 확인하지 못했습니다.'),
+            findsOneWidget,
+          );
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 }
