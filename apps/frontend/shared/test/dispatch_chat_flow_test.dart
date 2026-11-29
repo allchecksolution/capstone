@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:allcheck_ui/allcheck_ui.dart';
+import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -100,6 +101,17 @@ class DeviceLogin implements DriverAuth {
   Future<void> signOut() async {
     signOuts++;
   }
+}
+
+class WorkPhotoPicker extends FileSelectorPlatform {
+  List<XFile> selection = [];
+
+  @override
+  Future<List<XFile>> openFiles({
+    List<XTypeGroup>? acceptedTypeGroups,
+    String? initialDirectory,
+    String? confirmButtonText,
+  }) async => selection;
 }
 
 class WithdrawalPush implements AppPush {
@@ -512,7 +524,7 @@ void main() {
           isA<ServiceFailure>().having(
             (error) => error.message,
             'message',
-            '작업 사진 저장소에 연결할 수 없습니다. 잠시 후 사진을 다시 추가해 주세요.',
+            '작업 사진 저장소에 연결할 수 없습니다. 잠시 후 보고서 제출을 다시 시도해 주세요.',
           ),
         ),
       );
@@ -739,6 +751,163 @@ void main() {
     expect(paths, contains('/api/v1/works/wrk_1/transitions'));
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'report submission uploads only retained photos and retries unfinished uploads',
+    (tester) async {
+      final originalPicker = FileSelectorPlatform.instance;
+      final picker = WorkPhotoPicker();
+      FileSelectorPlatform.instance = picker;
+      addTearDown(() => FileSelectorPlatform.instance = originalPicker);
+      XFile photo(String filename) =>
+          XFile.fromData(Uint8List.fromList([255, 216, 255]), path: filename);
+      final detail = {
+        ...work(),
+        'workStatus': 'IN_PROGRESS',
+        'version': 4,
+        'canSubmitReport': true,
+      };
+      final reservations = <String, List<String>>{};
+      final uploaded = <String>[];
+      final reports = <Map<String, dynamic>>[];
+      final backend = DriverOnboardingBackend(
+        'https://api.example.com',
+        client: MockClient((request) async {
+          switch (request.url.path) {
+            case '/api/v1/auth/sessions/kakao':
+              return kakaoTokens();
+            case '/api/v1/drivers/me/availability':
+              return jsonResponse({
+                'availability': 'UNAVAILABLE',
+                'accountStatus': 'ACTIVATED',
+              });
+            case '/api/v1/drivers/me/works':
+              return jsonResponse({
+                'items': [detail],
+              });
+            case '/api/v1/works/wrk_1':
+              return jsonResponse(
+                reports.isEmpty
+                    ? detail
+                    : {
+                        ...detail,
+                        'workStatus': 'WORK_DONE',
+                        'canTransition': false,
+                        'canSubmitReport': false,
+                      },
+              );
+            case '/api/v1/works/wrk_1/photos/upload-requests':
+              final body = jsonDecode(request.body) as Map<String, dynamic>;
+              final name = body['originalFilename'] as String;
+              final id = name.replaceFirst('.jpg', '');
+              final keys = reservations.putIfAbsent(id, () => []);
+              keys.add(request.headers['Idempotency-Key']!);
+              if (id == 'after-3' && keys.length == 1) {
+                return jsonResponse({'code': 'PHOTO_STORAGE_UNAVAILABLE'}, 503);
+              }
+              return jsonResponse({
+                'workId': 'wrk_1',
+                'phase': body['phase'],
+                'photoFileId': id,
+                'uploadUrl': 'https://storage.example/$id',
+                'method': 'PUT',
+                'requiredHeaders': {
+                  'Content-Type': ['image/jpeg'],
+                },
+              });
+            case '/api/v1/works/wrk_1/reports':
+              reports.add(jsonDecode(request.body) as Map<String, dynamic>);
+              return jsonResponse({'resourceId': 'report_1'});
+          }
+          if (request.url.host == 'storage.example') {
+            expect(request.method, 'PUT');
+            return http.Response('', 200);
+          }
+          if (request.url.path.endsWith('/completion')) {
+            final id = request.url.pathSegments[5];
+            uploaded.add(id);
+            return jsonResponse({'resourceId': id});
+          }
+          return jsonResponse(registration('ACTIVATED'));
+        }),
+      );
+      addTearDown(backend.close);
+
+      await signInDriver(tester, backend);
+      await tapText(tester, '내 작업');
+      await tapText(tester, '서울 강남구 테스트로 1');
+      picker.selection = [
+        photo('wrong.jpg'),
+        for (var i = 1; i <= 3; i++) photo('before-$i.jpg'),
+      ];
+      await tapText(tester, '작업 전 사진 추가 (0/5)');
+      expect(find.text('작업 전 사진 추가 (4/5)'), findsOneWidget);
+      final remove = find.descendant(
+        of: find.widgetWithText(ListTile, 'wrong.jpg'),
+        matching: find.byTooltip('사진 제외'),
+      );
+      await tester.ensureVisible(remove);
+      await tester.tap(remove);
+      await tester.pumpAndSettle();
+      expect(find.text('wrong.jpg'), findsNothing);
+      expect(find.text('작업 전 사진 추가 (3/5)'), findsOneWidget);
+      picker.selection = [for (var i = 1; i <= 3; i++) photo('after-$i.jpg')];
+      await tapText(tester, '작업 후 사진 추가 (0/5)');
+      expect(find.text('작업 후 사진 추가 (3/5)'), findsOneWidget);
+      expect(reservations, isEmpty);
+      expect(reports, isEmpty);
+
+      const submit = '보고서 제출 · 작업 완료';
+      await tapText(tester, submit);
+      expect(
+        find.text('내용·진단·원 단위 비용과 작업 전후 사진 각 3~5장을 입력해 주세요.'),
+        findsOneWidget,
+      );
+      expect(reservations, isEmpty);
+      for (final entry in {
+        '작업 내용': '테스트 작업',
+        '진단 결과': '테스트 진단',
+        '작업 비용(원)': '1000',
+      }.entries) {
+        final field = find.widgetWithText(TextField, entry.key);
+        await tester.ensureVisible(field);
+        await tester.enterText(field, entry.value);
+      }
+      await tapText(tester, submit);
+      expect(uploaded, [
+        'before-1',
+        'before-2',
+        'before-3',
+        'after-1',
+        'after-2',
+      ]);
+      expect(reports, isEmpty);
+      expect(find.text('작업 후 사진 추가 (3/5)'), findsOneWidget);
+      await tapText(tester, submit);
+      expect(uploaded, [
+        'before-1',
+        'before-2',
+        'before-3',
+        'after-1',
+        'after-2',
+        'after-3',
+      ]);
+      expect(reservations.keys, orderedEquals(uploaded));
+      expect(reservations['after-3'], hasLength(2));
+      expect(reservations['after-3']!.toSet(), hasLength(1));
+      expect(reports, [
+        {
+          'expectedVersion': 4,
+          'workDescription': '테스트 작업',
+          'diagnosis': '테스트 진단',
+          'totalCost': 1000,
+          'beforePhotoIds': ['before-1', 'before-2', 'before-3'],
+          'afterPhotoIds': ['after-1', 'after-2', 'after-3'],
+        },
+      ]);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('admin navigation shows page titles and reloads the work list', (
     tester,
