@@ -61,6 +61,7 @@ class OperationsTaskTransactions(
         return task.held(claim.token, commands.now()) && relevant(task)
     }
     fun offerActor(claim: TaskClaim) = OperationsActor(ActorRole.DRIVER, dispatch.offer(claim.subjectId).driverId)
+    fun offerExpiresAt(claim: TaskClaim) = dispatch.offer(claim.subjectId).expiresAt
     fun payload(claim: TaskClaim): Map<String, String> = if (claim.kind == TaskKind.PUSH_OFFER) mapOf("eventType" to "DISPATCH_OFFER", "offerId" to "offer_${claim.subjectId}", "requestId" to "req_${claim.requestId}") else mapOf("eventType" to "FOLLOW_UP_REQUIRED", "requestId" to "req_${claim.requestId}")
 
     @Transactional

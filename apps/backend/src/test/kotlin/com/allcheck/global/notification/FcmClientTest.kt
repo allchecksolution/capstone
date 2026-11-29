@@ -44,6 +44,39 @@ class FcmClientTest {
         assertThat(body.path("message").path("token").asString()).isEqualTo("test-device-token")
         assertThat(body.path("message").path("data").path("eventId").asString()).isEqualTo("evt_1")
         assertThat(body.path("message").has("notification")).isFalse()
+        assertThat(body.path("message").has("android")).isFalse()
+    }
+
+    @Test
+    fun `기사 제안은 만료 시각까지 Android 고우선 데이터 메시지로 전송한다`() {
+        // given
+        val client = client(200, """{"name":"projects/test-project/messages/receipt-1"}""")
+        val expiresAt = Instant.parse("2026-11-17T06:00:59Z")
+
+        // when
+        client.sendExpiringAndroidData("test-token", mapOf("offerId" to "offer_1"), expiresAt) { true }
+
+        // then
+        val message = mapper.readTree(requests.single().substringAfter("Bearer test-oauth ")).path("message")
+        assertThat(message.path("android").path("priority").asString()).isEqualTo("HIGH")
+        assertThat(message.path("android").path("ttl").asString()).isEqualTo("59s")
+        assertThat(message.has("notification")).isFalse()
+    }
+
+    @Test
+    fun `제안이 만료된 시각에는 HTTP 전송을 취소한다`() {
+        // given
+        val client = client(200, """{"name":"projects/test-project/messages/receipt-1"}""")
+        val expiresAt = Instant.parse("2026-11-17T06:00:00Z")
+
+        // when
+        val failure = assertThrows<FcmException> {
+            client.sendExpiringAndroidData("test-token", mapOf("offerId" to "offer_1"), expiresAt) { true }
+        }
+
+        // then
+        assertThat(failure.failure).isEqualTo(FcmFailure.CANCELLED)
+        assertThat(requests).isEmpty()
     }
 
     @ParameterizedTest

@@ -91,11 +91,18 @@ class OperationsWorker(
             return
         }
         try {
-            fcm.send(target.token, transactions.payload(claim)) {
+            val beforeSend = {
                 transactions.valid(claim) && devices.current(actor, installation)?.sameBinding(target) == true
+            }
+            val payload = transactions.payload(claim)
+            if (claim.kind == TaskKind.PUSH_OFFER) {
+                fcm.sendExpiringAndroidData(target.token, payload, transactions.offerExpiresAt(claim), beforeSend)
+            } else {
+                fcm.send(target.token, payload, beforeSend = beforeSend)
             }
             transactions.delivered(claim, true)
         } catch (failure: FcmException) {
+            log.info("Operations push failed: taskId={}, kind={}, reason={}", claim.id, claim.kind, failure.failure)
             if (failure.failure == FcmFailure.UNREGISTERED) runCatching { devices.invalidateIfCurrent(actor, target) }
             transactions.delivered(claim, false, failure.failure.retryable || failure.failure == FcmFailure.CANCELLED, failure.retryAfter)
         } catch (_: Exception) {
