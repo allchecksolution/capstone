@@ -516,11 +516,10 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
             ExpansionTile(
               title: const Text('원본 및 수정 이력'),
               children: [
+                const ListTile(title: Text('최초 제출 원본')),
                 ..._reportContent(data['original'] as Json? ?? {}),
-                for (final rev in records(data['revisions'])) ...[
-                  _row('수정 사유', text(rev, 'reason')),
-                  ..._reportContent(rev['after'] as Json),
-                ],
+                for (final revision in records(data['revisions']))
+                  ..._reportRevision(revision),
               ],
             ),
             if (widget.api is AdminRestBackend)
@@ -667,7 +666,9 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
                       ? null
                       : () => widget.onOpen!(text(row, 'requestId')),
                   trailing: Text(
-                    text(row, 'requestStatus', text(row, 'workStatus')),
+                    row['requestStatus'] != null
+                        ? _requestStatus(text(row, 'requestStatus'))
+                        : _workStatus(text(row, 'workStatus')),
                   ),
                 ),
             if (_page > 1 || data['hasNext'] == true)
@@ -724,6 +725,13 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
     'WORK_DONE': '작업 완료',
     'CANCELLED': '작업 취소',
   };
+  static const _requestStatuses = {
+    'OPEN': '미배정',
+    'ACCEPTED': '배정됨',
+    'FOLLOW_UP_REQUIRED': '후속 조치 필요',
+    'COMPLETED': '완료',
+    'CANCELLED': '취소',
+  };
   static const _workTypes = {
     'BLOCKAGE': '막힘',
     'EXTERIOR_LEAK': '외벽 누수',
@@ -733,10 +741,15 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
   };
 
   static String _workStatus(String value) => _workStatuses[value] ?? value;
+  static String _requestStatus(String value) =>
+      _requestStatuses[value] ?? value;
 
-  static String _dateTime(Object? value) {
-    final parsed = DateTime.tryParse('${value ?? ''}')?.toLocal();
-    if (parsed == null) return '-';
+  static String _dateTime(Object? value, {bool inSeoul = false}) {
+    final timestamp = DateTime.tryParse('${value ?? ''}');
+    if (timestamp == null) return '-';
+    final parsed = inSeoul
+        ? timestamp.toUtc().add(const Duration(hours: 9))
+        : timestamp.toLocal();
     String two(int n) => n.toString().padLeft(2, '0');
     return '${parsed.year}-${two(parsed.month)}-${two(parsed.day)} '
         '${two(parsed.hour)}:${two(parsed.minute)}';
@@ -759,11 +772,35 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
     subtitle: SelectableText(value.isEmpty ? '-' : value),
   );
 
+  static const _reportFields = {
+    'workDescription': '작업 내용',
+    'diagnosis': '진단 결과',
+    'totalCost': '작업 비용(원)',
+  };
+
   List<Widget> _reportContent(Json data) => [
-    _row('작업 내용', text(data, 'workDescription')),
-    _row('진단 결과', text(data, 'diagnosis')),
-    _row('작업 비용(원)', text(data, 'totalCost')),
+    for (final field in _reportFields.entries)
+      _row(field.value, text(data, field.key)),
   ];
+
+  List<Widget> _reportRevision(Json revision) {
+    final before = revision['before'] as Json? ?? {};
+    final after = revision['after'] as Json? ?? {};
+    return [
+      const Divider(),
+      _row('수정 버전', text(revision, 'version')),
+      _row('수정자 ID', text(revision, 'adminId')),
+      _row('수정 시각(한국시간)', _dateTime(revision['revisedAt'], inSeoul: true)),
+      _row('수정 사유', text(revision, 'reason')),
+      for (final field in _reportFields.entries)
+        if (text(before, field.key) != text(after, field.key))
+          _row(
+            field.value,
+            '수정 전 ${text(before, field.key, '-')}\n'
+            '수정 후 ${text(after, field.key, '-')}',
+          ),
+    ];
+  }
 
   Future<void> _photo(Json report, String id) async {
     try {
@@ -807,11 +844,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                for (final e in {
-                  'workDescription': '작업 내용',
-                  'diagnosis': '진단 결과',
-                  'totalCost': '작업 비용(원)',
-                }.entries)
+                for (final e in _reportFields.entries)
                   TextFormField(
                     initialValue: text(latest, e.key),
                     decoration: InputDecoration(labelText: e.value),
@@ -882,7 +915,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
   Widget _requestDetail(Json request) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      _row('의뢰 상태', text(request, 'requestStatus')),
+      _row('의뢰 상태', _requestStatus(text(request, 'requestStatus'))),
       _row('현장 주소', text(request, 'address')),
       _row('증상', text(request, 'symptoms')),
       _row('방문 일정', _visitWindow(request)),

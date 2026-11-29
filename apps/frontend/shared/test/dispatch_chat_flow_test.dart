@@ -940,7 +940,7 @@ void main() {
                   'requestId': 'req_1',
                   'address': '서울 강남구 테스트로 1',
                   'symptoms': '싱크대 막힘',
-                  'requestStatus': 'DISPATCHING',
+                  'requestStatus': 'COMPLETED',
                 },
               ],
               'page': 1,
@@ -979,6 +979,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('서울 강남구 테스트로 1'), findsOneWidget);
+    expect(find.text('완료'), findsOneWidget);
     expect(find.text('조회 결과가 없습니다.'), findsNothing);
     expect(requestLoads, 1);
     await tester.tap(find.byTooltip('새로고침'));
@@ -994,6 +995,69 @@ void main() {
       find.descendant(of: appBar, matching: find.text('홈')),
       findsOneWidget,
     );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('report history shows who changed the cost and when', (
+    tester,
+  ) async {
+    const original = {
+      'workDescription': '테스트 작업',
+      'diagnosis': '테스트 진단',
+      'totalCost': 1000,
+    };
+    final latest = {...original, 'totalCost': 1200};
+    final backend = AdminRestBackend(
+      'https://api.example.com',
+      receptionsFactory: SpringFrontendBackend.withSession,
+      client: MockClient((request) async {
+        switch (request.url.path) {
+          case '/api/v1/auth/sessions/admin':
+            return adminTokens();
+          case '/api/v1/auth/accounts/me':
+            return jsonResponse({'accountId': 1, 'userType': 'ADMIN'});
+          case '/api/v1/reports':
+            return jsonResponse({
+              'items': [
+                {'reportId': 'report_1', 'workId': 'work_2'},
+              ],
+            });
+          case '/api/v1/reports/report_1':
+            return jsonResponse({
+              'reportId': 'report_1',
+              'workId': 'work_2',
+              'original': original,
+              'latest': latest,
+              'revisions': [
+                {
+                  'version': 2,
+                  'adminId': '41',
+                  'revisedAt': '2026-11-29T07:28:00Z',
+                  'reason': '비용 확인',
+                  'before': original,
+                  'after': latest,
+                },
+              ],
+            });
+        }
+        throw StateError('Unexpected \${request.method} \${request.url}');
+      }),
+    );
+    addTearDown(backend.close);
+    await signInAdmin(tester, backend);
+    await tapText(tester, '더보기');
+    await tapText(tester, '작업 보고서');
+    await tapText(tester, 'work_2');
+    expect(find.text('1200'), findsOneWidget);
+    await tapText(tester, '원본 및 수정 이력');
+    expect(find.text('최초 제출 원본'), findsOneWidget);
+    expect(find.text('1000'), findsOneWidget);
+    expect(find.text('수정자 ID'), findsOneWidget);
+    expect(find.text('41'), findsOneWidget);
+    expect(find.text('수정 시각(한국시간)'), findsOneWidget);
+    expect(find.text('2026-11-29 16:28'), findsOneWidget);
+    expect(find.text('비용 확인'), findsOneWidget);
+    expect(find.text('수정 전 1000\n수정 후 1200'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
