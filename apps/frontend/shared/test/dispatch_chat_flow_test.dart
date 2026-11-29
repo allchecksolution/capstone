@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:allcheck_ui/allcheck_ui.dart';
@@ -998,7 +999,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  for (final usability in ['VALID', 'STALE']) {
+  for (final usability in ['VALID', 'STALE', 'TIMEOUT']) {
     testWidgets(
       'driver location uses Android provider and handles $usability',
       (tester) async {
@@ -1018,6 +1019,7 @@ void main() {
                 return 2;
               case 'getCurrentPosition':
                 expect(call.arguments['forceLocationManager'], isTrue);
+                if (usability == 'TIMEOUT') return Completer<Object?>().future;
                 return {'latitude': 37.5, 'longitude': 127.0, 'accuracy': 10.0};
             }
             throw StateError('Unexpected location method ${call.method}');
@@ -1036,6 +1038,7 @@ void main() {
                 return jsonResponse({'availability': 'UNAVAILABLE'});
               case '/api/v1/drivers/me/location':
                 expect(request.method, 'PUT');
+                expect(usability, isNot('TIMEOUT'));
                 return jsonResponse({'locationUsability': usability});
             }
             throw StateError('Unexpected ${request.method} ${request.url}');
@@ -1043,6 +1046,21 @@ void main() {
         );
         addTearDown(backend.close);
         await signInDriver(tester, backend);
+        if (usability == 'TIMEOUT') {
+          final locationButton = find.text('위치 권한 요청 · 현재 위치 확인');
+          await tester.ensureVisible(locationButton);
+          await tester.tap(locationButton);
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 16));
+          await tester.pumpAndSettle();
+
+          final warning = find.textContaining('새 위치 신호를 받지 못했습니다.');
+          expect(warning, findsOneWidget);
+          await tapText(tester, '더보기');
+          expect(warning, findsNothing);
+          await tester.pumpWidget(const SizedBox.shrink());
+          return;
+        }
         await tapText(tester, '위치 권한 요청 · 현재 위치 확인');
         if (usability == 'VALID') {
           expect(find.textContaining('갱신됨 · '), findsOneWidget);

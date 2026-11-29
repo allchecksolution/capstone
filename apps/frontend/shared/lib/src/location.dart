@@ -1,5 +1,7 @@
 part of '../allcheck_ui.dart';
 
+const _locationSignalUnavailable = '새 위치 신호를 받지 못했습니다. 잠시 후 현재 위치를 다시 확인해 주세요.';
+
 extension LocationScreens on _WorkflowShellState {
   LocationSettings _currentLocationSettings() {
     const accuracy = LocationAccuracy.medium;
@@ -57,6 +59,8 @@ extension LocationScreens on _WorkflowShellState {
         locationSettings: _currentLocationSettings(),
       );
       await sendPosition(position);
+    } on TimeoutException {
+      if (mounted) refresh(() => locationError = _locationSignalUnavailable);
     }catch(e){
       if(e is ServiceFailure&&e.status==401){failure(e);return;}
       if(mounted)refresh(()=>locationError='위치를 갱신하지 못했습니다. 위치 권한과 연결 상태를 확인해 주세요.');
