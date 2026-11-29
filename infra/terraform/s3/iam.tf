@@ -11,6 +11,12 @@ resource "aws_iam_policy" "recordings" {
         Resource = "${aws_s3_bucket.private_media.arn}/recordings/*"
       },
       {
+        Sid      = "WorkPhotoObjects"
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:PutObject"]
+        Resource = "${aws_s3_bucket.private_media.arn}/operations/works/*"
+      },
+      {
         # S3 returns 403 instead of 404 for a missing HEAD object without ListBucket.
         # This supports distinguishing an unfinished upload (400) from permission/service failure (503).
         Sid      = "DistinguishMissingRecording"
