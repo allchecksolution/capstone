@@ -285,6 +285,7 @@ extension BackendScreens on _WorkflowShellState {
     seenAlerts.add(alert.id);if(seenAlerts.length>200)seenAlerts.remove(seenAlerts.first);
     refresh((){if(!alerts.any((a)=>a.id==alert.id))alerts.insert(0,alert);});
     if(restWorkflow && alert.type=='driver_approval')unawaited(refreshState());
+    if (alert.fromBackground) return;
     final category=switch(alert.type){'analysis_completed'||'analysis_failed'||'dispatch_requested'=>0,'dispatch_updated'||'dispatch_cancelled'=>1,'work_updated'=>2,'chat_received'=>admin?2:3,_=>3};
     if((s.data['notifications'] as List)[category]!=true)return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(alert.title),action:SnackBarAction(label:'확인',onPressed:()=>openAlert(alert))));
