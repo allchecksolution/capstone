@@ -23,7 +23,8 @@ class _WorkActions extends StatefulWidget {
 }
 
 class _WorkActionsState extends State<_WorkActions> {
-  final reason = TextEditingController(),
+  final revisitReason = TextEditingController(),
+      cancelReason = TextEditingController(),
       description = TextEditingController(),
       diagnosis = TextEditingController(),
       cost = TextEditingController();
@@ -39,7 +40,13 @@ class _WorkActionsState extends State<_WorkActions> {
 
   @override
   void dispose() {
-    for (final c in [reason, description, diagnosis, cost]) {
+    for (final c in [
+      revisitReason,
+      cancelReason,
+      description,
+      diagnosis,
+      cost,
+    ]) {
       c.dispose();
     }
     super.dispose();
@@ -190,6 +197,39 @@ class _WorkActionsState extends State<_WorkActions> {
     });
   });
 
+  Future<void> chooseRevisitTime(Object? scheduledAt) async {
+    final current = DateTime.tryParse('${scheduledAt ?? ''}')?.toLocal();
+    final now = DateTime.now();
+    final today = DateUtils.dateOnly(now);
+    final initialDate = current != null && !current.isBefore(today)
+        ? current
+        : today;
+    final date = await showDatePicker(
+      context: context,
+      initialDate: initialDate,
+      firstDate: today,
+      lastDate: DateTime(math.max(initialDate.year, 2100), 12, 31),
+    );
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: current == null
+          ? TimeOfDay.now()
+          : TimeOfDay.fromDateTime(current),
+    );
+    if (time == null || !mounted) return;
+    final planned = DateTime(
+      date.year,
+      date.month,
+      date.day,
+      time.hour,
+      time.minute,
+    );
+    await command('work/revisit-plan', {
+      'plannedRevisitAt': planned.toUtc().toIso8601String(),
+    });
+  }
+
   Widget input(
     TextEditingController controller,
     String label, {
@@ -203,6 +243,10 @@ class _WorkActionsState extends State<_WorkActions> {
 
   @override
   Widget build(BuildContext context) {
+    final revisitPending = widget.work['workStatus'] == 'REVISIT_REQUIRED';
+    final plannedRevisit = records(
+      widget.work['events'],
+    ).lastOrNull?['plannedRevisitAt'];
     final next = const {
       'NOT_STARTED': 'EN_ROUTE',
       'EN_ROUTE': 'ARRIVED',
@@ -214,21 +258,36 @@ class _WorkActionsState extends State<_WorkActions> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (widget.work['canTransition'] == true) ...[
-          if (next == 'REVISIT_REQUIRED') input(reason, '재방문 또는 취소 사유'),
+          if (next == 'REVISIT_REQUIRED') input(revisitReason, '재방문 사유'),
+          if (revisitPending) ...[
+            OutlinedButton(
+              onPressed: busy ? null : () => chooseRevisitTime(plannedRevisit),
+              child: Text(plannedRevisit == null ? '재방문 일정 등록' : '재방문 일정 변경'),
+            ),
+            if (plannedRevisit != null)
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => command('work/revisit-plan', {
+                        'plannedRevisitAt': null,
+                      }),
+                child: const Text('재방문 일정 미정으로 변경'),
+              ),
+          ],
           if (next != null)
             FilledButton(
               onPressed: busy
                   ? null
                   : () {
                       if (next == 'REVISIT_REQUIRED' &&
-                          reason.text.trim().isEmpty) {
+                          revisitReason.text.trim().isEmpty) {
                         setState(() => error = '재방문 사유를 입력해 주세요.');
                         return;
                       }
                       command('work/transition', {
                         'targetStatus': next,
                         if (next == 'REVISIT_REQUIRED')
-                          'reason': reason.text.trim(),
+                          'reason': revisitReason.text.trim(),
                       });
                     },
               child: Text(_ConnectedWorkflowState._workStatus(next)),
@@ -252,18 +311,18 @@ class _WorkActionsState extends State<_WorkActions> {
                     ? null
                     : (v) => setState(() => cancellation = v!),
               ),
-              if (next != 'REVISIT_REQUIRED') input(reason, '취소 사유'),
+              input(cancelReason, '취소 사유'),
               OutlinedButton(
                 onPressed: busy
                     ? null
                     : () {
-                        if (reason.text.trim().isEmpty) {
+                        if (cancelReason.text.trim().isEmpty) {
                           setState(() => error = '취소 사유를 입력해 주세요.');
                           return;
                         }
                         command('work/cancel', {
                           'reasonCode': cancellation,
-                          'reasonDetail': reason.text.trim(),
+                          'reasonDetail': cancelReason.text.trim(),
                         });
                       },
                 child: const Text('작업 취소 확정'),

@@ -14,7 +14,8 @@ extension _ReceptionScreens on _WorkflowShellState {
   void synchronizeReceptionForm(Json row) {
     final receptionId = text(row, 'id');
     final initial = receptionEditValues[receptionId];
-    if (initial == null || receptionEditVersions[receptionId] == row['version']) {
+    if (initial == null ||
+        receptionEditVersions[receptionId] == row['version']) {
       return;
     }
     final prefix = 'reception/$receptionId/';
@@ -105,7 +106,8 @@ extension _ReceptionScreens on _WorkflowShellState {
           'reception',
           item: text(c, 'id'),
           subtitle:
-              '${text(c, 'callerPhoneMasked', '발신번호 없음')} · ${text(c, 'receivedAt')}',
+              '${text(c, 'callerPhoneMasked', '발신번호 없음')} · '
+              '${_ConnectedWorkflowState._dateTime(c['receivedAt'], inSeoul: true)}',
         ),
       ]),
     if (s.consultations.isEmpty) empty('상담 접수가 없습니다.'),
@@ -301,7 +303,9 @@ extension _ReceptionScreens on _WorkflowShellState {
                 'desiredVisitTo': '방문 종료',
                 'notes': '메모',
               }[key]!,
-              c[key],
+              key == 'desiredVisitFrom' || key == 'desiredVisitTo'
+                  ? _ConnectedWorkflowState._dateTime(c[key], inSeoul: true)
+                  : c[key],
             ),
         ]),
       if (c['reviewed'] == true && c['jobId'] == null)

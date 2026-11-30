@@ -49,7 +49,8 @@ class DriverOnboardingBackend implements FrontendBackend, ChatConnection {
       case 'work/transition':
       case 'work/cancel':
       case 'work/submit':
-        final suffix = {'work/transition':'transitions','work/cancel':'cancellations','work/submit':'reports'}[operation];
+      case 'work/revisit-plan':
+        final suffix = {'work/transition':'transitions','work/cancel':'cancellations','work/submit':'reports','work/revisit-plan':'revisit-plan'}[operation];
         return _session.requestJson(operation, data['body'] as ApiData,
           path: 'works/${_resource(data['workId'])}/$suffix', method: 'POST',
           headers: {'Idempotency-Key': data['requestId'] as String});

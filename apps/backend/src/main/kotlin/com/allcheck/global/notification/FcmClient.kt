@@ -13,6 +13,7 @@ import java.io.IOException
 import java.net.http.HttpClient
 import java.time.Clock
 import java.time.Duration
+import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
@@ -24,7 +25,11 @@ class FcmClient(private val connections: ObjectProvider<FcmConnection>, private 
 
     fun isConfigured(): Boolean = connections.ifAvailable != null
 
-    fun send(token: String, data: Map<String, String>, notification: FcmNotification? = null, beforeSend: () -> Boolean = { true }): String {
+    fun send(token: String, data: Map<String, String>, notification: FcmNotification? = null, beforeSend: () -> Boolean = { true }): String = sendMessage(token, data, notification, null, beforeSend)
+
+    fun sendExpiringAndroidData(token: String, data: Map<String, String>, expiresAt: Instant, beforeSend: () -> Boolean): String = sendMessage(token, data, null, expiresAt, beforeSend)
+
+    private fun sendMessage(token: String, data: Map<String, String>, notification: FcmNotification?, expiresAt: Instant?, beforeSend: () -> Boolean): String {
         require(token.isNotBlank() && data.isNotEmpty())
         val connection = connections.ifAvailable ?: throw FcmException(FcmFailure.UNAVAILABLE)
         val accessToken = try {
@@ -37,6 +42,13 @@ class FcmClient(private val connections: ObjectProvider<FcmConnection>, private 
         if (!beforeSend()) throw FcmException(FcmFailure.CANCELLED)
         val message = mutableMapOf<String, Any>("token" to token, "data" to data)
         notification?.let { message["notification"] = mapOf("title" to it.title, "body" to it.body) }
+        expiresAt?.let {
+            val remaining = Duration.between(clock.instant(), it)
+            if (!remaining.isPositive) throw FcmException(FcmFailure.CANCELLED)
+            // FCM accepts whole-second TTLs with a maximum of 28 days; 0s requests immediate delivery only.
+            val ttlSeconds = remaining.seconds.coerceAtMost(Duration.ofDays(28).seconds)
+            message["android"] = mapOf("priority" to "HIGH", "ttl" to "${ttlSeconds}s")
+        }
         val response = try {
             connection.client.post().uri("/v1/projects/${connection.projectId}/messages:send")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer $accessToken").contentType(MediaType.APPLICATION_JSON)
