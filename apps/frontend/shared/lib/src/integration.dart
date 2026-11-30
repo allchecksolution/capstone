@@ -208,7 +208,11 @@ extension BackendScreens on _WorkflowShellState {
         refresh(() => pushStatus = _pushUnavailableMessage);
         return;
       }
-      refresh(()=>pushStatus=switch(status){'authorized'||'provisional'=>'알림 권한이 허용되었습니다.','denied'=>'알림 권한이 거부되었습니다. 기기 설정에서 허용해 주세요.',_=>'알림 권한을 확인할 수 없습니다.'});
+      refresh(() => pushStatus = switch (status) {
+        'authorized' || 'provisional' => '알림 권한이 허용되었습니다.',
+        'denied' || 'deniedPermanently' => '알림 권한이 거부되었습니다. 기기 설정에서 허용해 주세요.',
+        _ => '알림 권한을 확인할 수 없습니다.',
+      });
       final token=await push.token();if(token!=null)await registerDevice(token);
     }catch(_){message('알림 설정에 실패했습니다. 다시 시도해 주세요.');}
   }
