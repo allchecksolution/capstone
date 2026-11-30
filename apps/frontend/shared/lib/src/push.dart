@@ -76,6 +76,7 @@ abstract interface class AppPush {
 }
 
 class FirebaseAppPush with WidgetsBindingObserver implements AppPush {
+  static const _platform = MethodChannel('allcheck/platform');
   final _received = StreamController<AppAlert>.broadcast();
   final _opened = StreamController<AppAlert>.broadcast();
   final _tokens = StreamController<String>.broadcast();
@@ -107,12 +108,22 @@ class FirebaseAppPush with WidgetsBindingObserver implements AppPush {
   }
   Future<AppAlert?> _takeEvent() async {
     if(defaultTargetPlatform!=TargetPlatform.android)return null;
-    final data=await const MethodChannel('allcheck/platform').invokeMapMethod<String,dynamic>('takePushEvent');
+    final data=await _platform.invokeMapMethod<String,dynamic>('takePushEvent');
     return data==null?null:AppAlert.parse(data);
   }
+
+  Future<void> _openPlatformEvent() async {
+    try {
+      final alert = await _takeEvent();
+      if (alert != null && !_opened.isClosed) _opened.add(alert);
+    } catch (_) {
+      // Startup and resume can still read an unconsumed native intent.
+    }
+  }
+
   @override void didChangeAppLifecycleState(AppLifecycleState state) {
     if(state==AppLifecycleState.resumed && _ready){
-      _takeEvent().then((alert){if(alert!=null&&!_opened.isClosed)_opened.add(alert);},onError:(Object _) {});
+      unawaited(_openPlatformEvent());
     }
   }
   @override Future<AppAlert?> start() async {
@@ -127,6 +138,9 @@ class FirebaseAppPush with WidgetsBindingObserver implements AppPush {
     _subscriptions.add(FirebaseMessaging.onMessage.listen((m) => _emit(m, _received)));
     if (defaultTargetPlatform == TargetPlatform.android) {
       _listenForBackgroundDispatch();
+      _platform.setMethodCallHandler((call) async {
+        if (call.method == 'workflowPushAvailable') await _openPlatformEvent();
+      });
     }
     _subscriptions.add(FirebaseMessaging.onMessageOpenedApp.listen((m) => _emit(m, _opened)));
     _subscriptions.add(FirebaseMessaging.instance.onTokenRefresh.listen(_tokens.add,onError:(Object _) {}));
@@ -151,6 +165,9 @@ class FirebaseAppPush with WidgetsBindingObserver implements AppPush {
   @override Future<void> dispose() async {
     WidgetsBinding.instance.removeObserver(this);
     _disposed=true;
+    if (_ready && defaultTargetPlatform == TargetPlatform.android) {
+      _platform.setMethodCallHandler(null);
+    }
     if (_backgroundDispatchPort != null) {
       IsolateNameServer.removePortNameMapping(_backgroundDispatchPortName);
       _backgroundDispatchPort?.close();
