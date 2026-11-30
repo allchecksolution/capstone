@@ -1234,9 +1234,109 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('stationary Android driver reports new positions while ready', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final now = DateTime.fromMillisecondsSinceEpoch(
+      DateTime.now().millisecondsSinceEpoch,
+      isUtc: true,
+    );
+    final initial = now.subtract(const Duration(seconds: 20));
+    final update = now.subtract(const Duration(seconds: 10));
+    Map<String, Object> position(DateTime measuredAt) => {
+      'latitude': 37.5,
+      'longitude': 127.0,
+      'accuracy': 10.0,
+      'timestamp': measuredAt.millisecondsSinceEpoch,
+    };
+    for (final channel in const [
+      MethodChannel('flutter.baseflow.com/geolocator'),
+      MethodChannel('flutter.baseflow.com/geolocator_android'),
+    ]) {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        return switch (call.method) {
+          'isLocationServiceEnabled' => true,
+          'checkPermission' => 2,
+          'getCurrentPosition' => position(initial),
+          _ => throw StateError('Unexpected location method ${call.method}'),
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    }
+    MockStreamHandlerEventSink? events;
+    var cancelled = false;
+    for (final channel in const [
+      EventChannel('flutter.baseflow.com/geolocator_updates'),
+      EventChannel('flutter.baseflow.com/geolocator_updates_android'),
+    ]) {
+      messenger.setMockStreamHandler(
+        channel,
+        MockStreamHandler.inline(
+          onListen: (arguments, sink) {
+            final settings = arguments as Map;
+            expect(settings['distanceFilter'], 0);
+            expect(settings['timeInterval'], 30000);
+            events = sink;
+          },
+          onCancel: (_) => cancelled = true,
+        ),
+      );
+      addTearDown(() => messenger.setMockStreamHandler(channel, null));
+    }
+    var availability = 'UNAVAILABLE';
+    final reported = <String>[];
+    final backend = DriverOnboardingBackend(
+      'https://api.example.com',
+      client: MockClient((request) async {
+        switch (request.url.path) {
+          case '/api/v1/auth/sessions/kakao':
+            return kakaoTokens();
+          case '/api/v1/drivers/me/registration':
+            return jsonResponse(registration('ACTIVATED'));
+          case '/api/v1/drivers/me/availability':
+            if (request.method == 'PATCH') {
+              availability = jsonDecode(request.body)['availability'] as String;
+            }
+            return jsonResponse({'availability': availability});
+          case '/api/v1/drivers/me/location':
+            final measuredAt = jsonDecode(request.body)['measuredAt'] as String;
+            reported.add(measuredAt);
+            return jsonResponse({
+              'locationUsability': 'VALID',
+              'lastUpdatedAt': measuredAt,
+            });
+        }
+        throw StateError('Unexpected ${request.method} ${request.url}');
+      }),
+    );
+    addTearDown(backend.close);
+
+    await signInDriver(tester, backend);
+    await tapText(tester, '대기');
+    expect(reported, [initial.toIso8601String()]);
+
+    events!.success(position(update));
+    await tester.pumpAndSettle();
+    events!.success(position(update));
+    await tester.pumpAndSettle();
+    expect(reported, [initial.toIso8601String(), update.toIso8601String()]);
+    expect(
+      find.text('갱신됨 · ${update.toLocal().toString().substring(11, 19)}'),
+      findsOneWidget,
+    );
+
+    await tapText(tester, '휴식');
+    expect(cancelled, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final usability in ['VALID', 'STALE', 'TIMEOUT']) {
     testWidgets(
-      'driver location uses Android provider and handles $usability',
+      'driver location allows fused location on Android and handles $usability',
       (tester) async {
         debugDefaultTargetPlatformOverride = TargetPlatform.android;
         addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -1253,7 +1353,7 @@ void main() {
               case 'checkPermission':
                 return 2;
               case 'getCurrentPosition':
-                expect(call.arguments['forceLocationManager'], isTrue);
+                expect(call.arguments['forceLocationManager'], isFalse);
                 if (usability == 'TIMEOUT') return Completer<Object?>().future;
                 return {'latitude': 37.5, 'longitude': 127.0, 'accuracy': 10.0};
             }

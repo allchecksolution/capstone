@@ -168,7 +168,6 @@ extension DriverScreens on _WorkflowShellState {
       if (mounted) {
         developmentSession = false;
         locationError = pushStatus = '';
-        lastLocationSentAt = null;
         history.clear();
         for (final field in fields.values) {
           field.dispose();
