@@ -14,7 +14,7 @@ class _WorkflowShellState extends State<WorkflowShell> with WidgetsBindingObserv
   final pushSubscriptions=<StreamSubscription<dynamic>>[];
   final publicDocuments=<String,Future<Json>>{};final alerts=<AppAlert>[];final seenAlerts=<String>{};final retryKeys=<String,String>{};
   AppAlert? pendingAlert;String lastResourceId="",pushStatus="",locationError="";String? deviceToken;Future<void>? deviceRegistration;String? queuedDeviceToken;bool detachingDevice=false,loggingOut=false;bool refreshingState=false,sendingLocation=false,afterAuthRunning=false;int stateVersion=0;
-  StreamSubscription<Position>? locationSubscription;Timer? locationHeartbeat;DateTime? lastLocationSentAt;
+  StreamSubscription<Position>? locationSubscription;Timer? locationHeartbeat;DateTime? lastLocationConfirmedAt;
   @override void didChangeAppLifecycleState(AppLifecycleState state){if(state==AppLifecycleState.resumed){unawaited(refreshState());unawaited(afterAuthentication());unawaited(pollRecordings());}}
   AppStore get s=>widget.store; bool get admin=>widget.role==AppRole.admin;
   String page='login', id='', outcomeTitle='', outcomeText='', outcomeTarget='home', outcomeId='', search='', statusFilter='', typeFilter='', driverFilter='', regionFilter='', requestFilter='대기', jobFilter='진행 중', month='';

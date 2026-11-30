@@ -7,11 +7,8 @@ extension LocationScreens on _WorkflowShellState {
     const accuracy = LocationAccuracy.medium;
     const timeLimit = Duration(seconds: 15);
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      return AndroidSettings(
-        accuracy: accuracy,
-        timeLimit: timeLimit,
-        forceLocationManager: true,
-      );
+      // Allow fused location to use network fixes on devices with Play services.
+      return AndroidSettings(accuracy: accuracy, timeLimit: timeLimit);
     }
     return const LocationSettings(accuracy: accuracy, timeLimit: timeLimit);
   }
@@ -23,10 +20,16 @@ extension LocationScreens on _WorkflowShellState {
     if(permission==LocationPermission.denied||permission==LocationPermission.deniedForever)throw StateError('위치 권한이 필요합니다. 기기 설정에서 허용해 주세요.');
   }
 
-  Future<void> sendPosition(Position position)async{
+  Future<void> sendPosition(Position position, {bool automatic = false}) async {
     if(!mounted||!signedIn||admin||s.account?['status']!='활성')return;
-    final age=DateTime.now().difference(position.timestamp).inSeconds;
-    if(age<0||age>120)throw StateError('위치가 오래되었습니다. 다시 확인해 주세요.');
+    if (automatic && s.data['availability'] != '대기') return;
+    final age = DateTime.now().difference(position.timestamp).inSeconds;
+    if (age < 0 || age > 120) {
+      throw StateError('위치가 오래되었습니다. 다시 확인해 주세요.');
+    }
+    final last = lastLocationConfirmedAt;
+    if (automatic && last != null && !position.timestamp.isAfter(last)) return;
+    var confirmedAt = position.timestamp;
     if (!developmentSession) {
       final result = await api.call('drivers/location', {
         'latitude': position.latitude,
@@ -37,13 +40,30 @@ extension LocationScreens on _WorkflowShellState {
       if (result['locationUsability'] != 'VALID') {
         throw StateError('서버에서 유효한 위치를 확인하지 못했습니다. 위치를 다시 확인해 주세요.');
       }
+      confirmedAt = DateTime.tryParse(text(result, 'lastUpdatedAt')) ?? confirmedAt;
     }
-    lastLocationSentAt=DateTime.now();
-    if(mounted)await s.change(()=>s.data['location']='갱신됨 · ${position.timestamp.toLocal().toString().substring(11,19)}');
+    lastLocationConfirmedAt = confirmedAt;
+    if(mounted)await s.change(()=>s.data['location']='갱신됨 · ${confirmedAt.toLocal().toString().substring(11,19)}');
     if(mounted)refresh(()=>locationError='');
   }
 
+  void _showAutomaticLocationFailure(Object error) {
+    if (!mounted || !signedIn || s.data['availability'] != '대기') return;
+    if (error is ServiceFailure && error.status == 401) {
+      failure(error);
+      return;
+    }
+    final message = switch (error) {
+      TimeoutException() => _locationSignalUnavailable,
+      ServiceFailure() => '위치를 서버로 전송하지 못했습니다. 연결 상태를 확인해 주세요.',
+      StateError(:final message) => message,
+      _ => '기기의 위치를 읽지 못했습니다. 위치 서비스를 확인해 주세요.',
+    };
+    refresh(() => locationError = message);
+  }
+
   Future<void> stopLocationUpdates()async{
+    if (!signedIn) lastLocationConfirmedAt = null;
     locationHeartbeat?.cancel();locationHeartbeat=null;
     final subscription=locationSubscription;locationSubscription=null;
     await subscription?.cancel();
@@ -58,12 +78,9 @@ extension LocationScreens on _WorkflowShellState {
       final position = await Geolocator.getCurrentPosition(
         locationSettings: _currentLocationSettings(),
       );
-      await sendPosition(position);
-    } on TimeoutException {
-      if (mounted) refresh(() => locationError = _locationSignalUnavailable);
-    }catch(e){
-      if(e is ServiceFailure&&e.status==401){failure(e);return;}
-      if(mounted)refresh(()=>locationError='위치를 갱신하지 못했습니다. 위치 권한과 연결 상태를 확인해 주세요.');
+      await sendPosition(position, automatic: true);
+    } catch (error) {
+      _showAutomaticLocationFailure(error);
     }finally{sendingLocation=false;}
   }
 
@@ -88,11 +105,17 @@ extension LocationScreens on _WorkflowShellState {
       await stopLocationUpdates();
       LocationSettings settings=const LocationSettings(accuracy:LocationAccuracy.medium,distanceFilter:50);
       if(!kIsWeb&&defaultTargetPlatform==TargetPlatform.android){
-        settings=AndroidSettings(accuracy:LocationAccuracy.medium,distanceFilter:50,
-          forceLocationManager:true,
-          intervalDuration:const Duration(seconds:30),
-          foregroundNotificationConfig:const ForegroundNotificationConfig(
-            notificationTitle:'기사앱',notificationText:'대기 중 배차를 위해 위치를 갱신하고 있습니다.',enableWakeLock:false));
+        settings = AndroidSettings(
+          accuracy: LocationAccuracy.medium,
+          // A stationary driver still needs new measurements for dispatch.
+          distanceFilter: 0,
+          intervalDuration: const Duration(seconds: 30),
+          foregroundNotificationConfig: const ForegroundNotificationConfig(
+            notificationTitle: '기사앱',
+            notificationText: '대기 중 배차를 위해 위치를 갱신하고 있습니다.',
+            enableWakeLock: false,
+          ),
+        );
       }else if(!kIsWeb&&defaultTargetPlatform==TargetPlatform.iOS){
         settings=AppleSettings(accuracy:LocationAccuracy.medium,distanceFilter:50,
           pauseLocationUpdatesAutomatically:true,showBackgroundLocationIndicator:true,
@@ -101,12 +124,17 @@ extension LocationScreens on _WorkflowShellState {
       locationSubscription=Geolocator.getPositionStream(locationSettings:settings).listen((position)async{
         if(!signedIn||s.data['availability']!='대기'){await stopLocationUpdates();return;}
         if(sendingLocation)return;sendingLocation=true;
-        try{await sendPosition(position);}catch(e){if(mounted)refresh(()=>locationError='위치를 갱신하지 못했습니다. 위치 권한과 연결 상태를 확인해 주세요.');}
-        finally{sendingLocation=false;}
+        try {
+          await sendPosition(position, automatic: true);
+        } catch (error) {
+          _showAutomaticLocationFailure(error);
+        } finally {
+          sendingLocation = false;
+        }
       },onError:(Object error){if(mounted)refresh(()=>locationError='위치 갱신이 중단되었습니다. 권한을 확인하고 다시 켜주세요.');});
       if(!developmentSession){
         locationHeartbeat=Timer.periodic(const Duration(minutes:1),(_){
-          final last=lastLocationSentAt;
+          final last=lastLocationConfirmedAt;
           if(last==null||DateTime.now().difference(last)>=const Duration(minutes:2))unawaited(sendCurrentPosition());
         });
         await sendCurrentPosition();

@@ -114,7 +114,9 @@ class DriverOnboardingBackend implements FrontendBackend, ChatConnection {
           method: 'PUT',
         );
         _checkGeneration(generation);
-        final local = measuredAt.toLocal().toString().substring(11, 19);
+        final confirmedAt =
+            DateTime.tryParse('${result['lastUpdatedAt'] ?? ''}') ?? measuredAt;
+        final local = confirmedAt.toLocal().toString().substring(11, 19);
         _location = result['locationUsability'] == 'VALID'
             ? '갱신됨 · $local'
             : '위치 확인 필요 · $local';
