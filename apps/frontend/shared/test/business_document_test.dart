@@ -11,6 +11,8 @@ void main() {
 사업장 소재지 : 서울특별시 중구 테스트로 10
 사업의 종류 : 업 태 : 서비스업 종 목 : 배관 수리
 개업연월일 : 2020년 01월 01일
+회사 대표전화번호 : 02-1234-5678
+상세 주소 : 3층 301호
 ''').values;
     expect(fields, {
       'businessNumber': '123-45-67890',
@@ -19,7 +21,16 @@ void main() {
       'companyAddress': '서울특별시 중구 테스트로 10',
       'businessType': '서비스업',
       'businessItem': '배관 수리',
+      'openedOn': '20200101',
+      'companyPhone': '0212345678',
+      'companyAddressDetail': '3층 301호',
     });
+  });
+  test('extracts a floor and unit at the end of a business address', () {
+    expect(
+      BusinessDocumentFields.parse('사업장 소재지: 서울시 중구 테스트로 10, 3층 301호').values,
+      {'companyAddress': '서울시 중구 테스트로 10', 'companyAddressDetail': '3층 301호'},
+    );
   });
   test(
     'multi-line label values are suggestions, unrelated dates are not numbers',
