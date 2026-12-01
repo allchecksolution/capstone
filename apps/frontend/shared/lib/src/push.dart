@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:isolate';
+import 'dart:ui' show IsolateNameServer;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -6,14 +8,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 const pushEnabled = bool.fromEnvironment('ALLCHECK_PUSH_ENABLED', defaultValue: false);
+const _backgroundDispatchPortName = 'allcheck.background-dispatch-receipts';
 
 /// Only identifiers go into push data. Fetch actual content after authentication.
 class AppAlert {
   const AppAlert({required this.id, required this.type, required this.resourceId,
-    required this.role, this.read = false});
+    required this.role, this.read = false, this.fromBackground = false});
   final String id, type, resourceId, role;
   final bool read;
-  static AppAlert? parse(Map<String, dynamic> data) {
+  final bool fromBackground;
+  static AppAlert? parse(Map<String, dynamic> data, {bool fromBackground = false}) {
     final event=data['eventType'];
     if(event=='RECEPTION_ANALYSIS_SUCCEEDED'||event=='RECEPTION_ANALYSIS_FAILED'||event=='DRIVER_APPROVED'||event=='DRIVER_REJECTED'){
       final reception=event.toString().startsWith('RECEPTION_');
@@ -25,7 +29,7 @@ class AppAlert {
       final offer=event=='DISPATCH_OFFER';
       final resource=data[offer?'offerId':'requestId'];
       if(resource is! String || !(offer?RegExp(r'^offer_[1-9][0-9]*$'):RegExp(r'^req_[1-9][0-9]*$')).hasMatch(resource)) return null;
-      return AppAlert(id:'$event/$resource',type:offer?'dispatch_requested':'dispatch_updated',resourceId:resource,role:offer?'driver':'admin');
+      return AppAlert(id:'$event/$resource',type:offer?'dispatch_requested':'dispatch_updated',resourceId:resource,role:offer?'driver':'admin',fromBackground:fromBackground);
     }
     final id = data['notificationId'], type = data['type'], resource = data['resourceId'], role = data['role'];
     if ([id, type, resource, role].any((v) => v is! String || v.isEmpty || v.length > 256)) return null;
@@ -52,9 +56,12 @@ class AppAlert {
 
 @pragma('vm:entry-point')
 Future<void> allcheckBackgroundMessage(RemoteMessage message) async {
-  await Firebase.initializeApp();
-  // Background isolate must not navigate or persist customer/driver data.
-  // FCM notification+data is displayed by the OS; inbox is read from server.
+  final alert = AppAlert.parse(message.data);
+  if (alert != null && alert.type == 'dispatch_requested') {
+    // Only the running app's authenticated isolate can acknowledge receipt.
+    IsolateNameServer.lookupPortByName(_backgroundDispatchPortName)
+        ?.send(alert.resourceId);
+  }
 }
 
 abstract interface class AppPush {
@@ -69,10 +76,12 @@ abstract interface class AppPush {
 }
 
 class FirebaseAppPush with WidgetsBindingObserver implements AppPush {
+  static const _platform = MethodChannel('allcheck/platform');
   final _received = StreamController<AppAlert>.broadcast();
   final _opened = StreamController<AppAlert>.broadcast();
   final _tokens = StreamController<String>.broadcast();
   final _subscriptions = <StreamSubscription<dynamic>>[];
+  ReceivePort? _backgroundDispatchPort;
   bool _ready = false;bool _disposed=false;
   @override Stream<AppAlert> get received => _received.stream;
   @override Stream<AppAlert> get opened => _opened.stream;
@@ -81,14 +90,40 @@ class FirebaseAppPush with WidgetsBindingObserver implements AppPush {
     final alert = AppAlert.parse(m.data);
     if (alert != null && !sink.isClosed) sink.add(alert);
   }
+  void _listenForBackgroundDispatch() {
+    final port = ReceivePort();
+    if (!IsolateNameServer.registerPortWithName(
+        port.sendPort, _backgroundDispatchPortName)) {
+      port.close();
+      return;
+    }
+    _backgroundDispatchPort = port;
+    _subscriptions.add(port.listen((offerId) {
+      final alert = AppAlert.parse({
+        'eventType': 'DISPATCH_OFFER',
+        'offerId': offerId,
+      }, fromBackground: true);
+      if (alert != null && !_received.isClosed) _received.add(alert);
+    }));
+  }
   Future<AppAlert?> _takeEvent() async {
     if(defaultTargetPlatform!=TargetPlatform.android)return null;
-    final data=await const MethodChannel('allcheck/platform').invokeMapMethod<String,dynamic>('takePushEvent');
+    final data=await _platform.invokeMapMethod<String,dynamic>('takePushEvent');
     return data==null?null:AppAlert.parse(data);
   }
+
+  Future<void> _openPlatformEvent() async {
+    try {
+      final alert = await _takeEvent();
+      if (alert != null && !_opened.isClosed) _opened.add(alert);
+    } catch (_) {
+      // Startup and resume can still read an unconsumed native intent.
+    }
+  }
+
   @override void didChangeAppLifecycleState(AppLifecycleState state) {
     if(state==AppLifecycleState.resumed && _ready){
-      _takeEvent().then((alert){if(alert!=null&&!_opened.isClosed)_opened.add(alert);},onError:(Object _) {});
+      unawaited(_openPlatformEvent());
     }
   }
   @override Future<AppAlert?> start() async {
@@ -101,6 +136,12 @@ class FirebaseAppPush with WidgetsBindingObserver implements AppPush {
     await FirebaseMessaging.instance.setForegroundNotificationPresentationOptions(alert: false, badge: false, sound: false);
     if(_disposed)return null;
     _subscriptions.add(FirebaseMessaging.onMessage.listen((m) => _emit(m, _received)));
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      _listenForBackgroundDispatch();
+      _platform.setMethodCallHandler((call) async {
+        if (call.method == 'workflowPushAvailable') await _openPlatformEvent();
+      });
+    }
     _subscriptions.add(FirebaseMessaging.onMessageOpenedApp.listen((m) => _emit(m, _opened)));
     _subscriptions.add(FirebaseMessaging.instance.onTokenRefresh.listen(_tokens.add,onError:(Object _) {}));
     WidgetsBinding.instance.addObserver(this);
@@ -124,6 +165,14 @@ class FirebaseAppPush with WidgetsBindingObserver implements AppPush {
   @override Future<void> dispose() async {
     WidgetsBinding.instance.removeObserver(this);
     _disposed=true;
+    if (_ready && defaultTargetPlatform == TargetPlatform.android) {
+      _platform.setMethodCallHandler(null);
+    }
+    if (_backgroundDispatchPort != null) {
+      IsolateNameServer.removePortNameMapping(_backgroundDispatchPortName);
+      _backgroundDispatchPort?.close();
+      _backgroundDispatchPort = null;
+    }
     for (final subscription in _subscriptions) { await subscription.cancel(); }
     await _received.close(); await _opened.close(); await _tokens.close();
   }
