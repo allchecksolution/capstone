@@ -44,4 +44,30 @@ class DriverProfile(
             "Settlement account number must contain numeric groups, not a mask."
         }
     }
+
+    fun withResidence(residence: String): DriverProfile = copy(residence = residence)
+
+    fun withDispatchCriteria(specialties: List<WorkType>, activityRegions: List<String>): DriverProfile = copy(
+        specialties = specialties,
+        activityRegions = activityRegions,
+    )
+
+    private fun copy(
+        residence: String = this.residence,
+        specialties: List<WorkType> = this.specialties,
+        activityRegions: List<String> = this.activityRegions,
+    ): DriverProfile = DriverProfile(
+        workerName,
+        phone,
+        email,
+        residence,
+        vehicleNumber,
+        bankName,
+        accountNumber,
+        holderName,
+        taxInvoiceEmail,
+        specialties.toList(),
+        activityRegions.toList(),
+        equipment.toList(),
+    )
 }

@@ -2,7 +2,9 @@ package com.allcheck.driver.presentation.api.registration
 
 import com.allcheck.driver.domain.vo.registration.DriverAccountStatus
 import com.allcheck.driver.presentation.dto.request.registration.BusinessVerificationRequest
+import com.allcheck.driver.presentation.dto.request.registration.DriverDispatchProfileRequest
 import com.allcheck.driver.presentation.dto.request.registration.DriverRegistrationRequest
+import com.allcheck.driver.presentation.dto.request.registration.DriverResidenceRequest
 import com.allcheck.driver.presentation.dto.request.registration.DriverResubmissionRequest
 import com.allcheck.driver.presentation.dto.request.review.DriverApprovalRequest
 import com.allcheck.driver.presentation.dto.request.withdrawal.DriverWithdrawalRequest
@@ -11,6 +13,7 @@ import com.allcheck.driver.presentation.dto.response.query.DriverListResponse
 import com.allcheck.driver.presentation.dto.response.registration.BusinessVerificationResponse
 import com.allcheck.driver.presentation.dto.response.registration.DriverRegistrationResult
 import com.allcheck.driver.presentation.dto.response.registration.DriverRegistrationView
+import com.allcheck.driver.presentation.dto.response.registration.DriverResidenceResponse
 import com.allcheck.driver.presentation.dto.response.review.DriverApprovalResult
 import com.allcheck.driver.presentation.dto.response.withdrawal.DriverWithdrawalResult
 import com.allcheck.global.exception.ErrorResponse
@@ -36,6 +39,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
@@ -66,6 +70,24 @@ interface DriverApi {
     @PreAuthorize("hasRole('DRIVER')")
     @Operation(summary = "내 가입 신청 상태 조회", operationId = "getMyRegistration")
     fun mine(@Parameter(hidden = true) @AuthenticationPrincipal principal: AuthPrincipal): ResponseEntity<DriverRegistrationView>
+
+    @PutMapping("/me/profile/residence")
+    @PreAuthorize("hasRole('DRIVER')")
+    @Operation(summary = "활성 기사의 본인 거주지 주소 수정", operationId = "updateMyResidence")
+    @ApiResponse(responseCode = "200", description = "저장한 거주지 주소와 기사 정보 버전")
+    fun changeResidence(
+        @Parameter(hidden = true) @AuthenticationPrincipal principal: AuthPrincipal,
+        @Valid @RequestBody request: DriverResidenceRequest,
+    ): ResponseEntity<DriverResidenceResponse>
+
+    @PutMapping("/me/profile/dispatch-criteria")
+    @PreAuthorize("hasRole('DRIVER')")
+    @Operation(summary = "활성 기사의 본인 전문 분야와 활동 지역 수정", operationId = "updateMyDispatchCriteria")
+    @ApiResponse(responseCode = "200", description = "저장한 배차 조건이 포함된 현재 기사 정보")
+    fun changeDispatchCriteria(
+        @Parameter(hidden = true) @AuthenticationPrincipal principal: AuthPrincipal,
+        @Valid @RequestBody request: DriverDispatchProfileRequest,
+    ): ResponseEntity<DriverRegistrationView>
 
     @PostMapping("/me/registration")
     @PreAuthorize("hasRole('DRIVER')")

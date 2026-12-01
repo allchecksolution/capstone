@@ -39,7 +39,9 @@ import com.allcheck.identity.infrastructure.repository.account.AccountRepository
 import com.allcheck.identity.infrastructure.repository.session.AuthSessionRepository
 import com.allcheck.identity.infrastructure.session.RefreshTokenProvider
 import com.allcheck.operations.ActorRole
+import com.allcheck.operations.CandidateContext
 import com.allcheck.operations.OperationsActor
+import com.allcheck.operations.OperationsDrivers
 import com.allcheck.operations.OperationsGeocoder
 import com.allcheck.operations.OperationsPushDevices
 import com.allcheck.operations.RequestIntake
@@ -127,6 +129,7 @@ class DriverRegistrationIntegrationTest @Autowired constructor(
     private val drivers: DriverRepository,
     private val tasks: OperationsTaskTransactions,
     private val operationsWorker: OperationsWorker,
+    private val operationsDrivers: OperationsDrivers,
     private val operationsDevices: OperationsPushDevices,
     private val receptions: ReceptionService,
     private val requests: RequestOperations,
@@ -446,6 +449,109 @@ class DriverRegistrationIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun `활성 기사는 본인 거주지만 수정할 수 있고 다시 조회해도 반영된다`() {
+        // given
+        val actor = driver()
+        val admin = admin()
+        val registered = submit(actor, request())
+        val path = "/api/v1/drivers/me/profile/residence"
+        val body = """{"residence":" 서울시 강남구 101동 202호 "}"""
+
+        // when & then
+        mvc.perform(put(path).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isUnauthorized)
+        mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, admin.header).contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isForbidden)
+        mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, actor.header).contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isForbidden)
+        decide(admin, registered.driverId, DriverApprovalRequest(1, ApprovalDecision.APPROVE, null))
+        mvc.perform(
+            put(path).header(HttpHeaders.AUTHORIZATION, actor.header).contentType(MediaType.APPLICATION_JSON)
+                .content("""{"residence":"   "}"""),
+        ).andExpect(status().isBadRequest)
+        mvc.perform(
+            put(path).header(HttpHeaders.AUTHORIZATION, actor.header).contentType(MediaType.APPLICATION_JSON)
+                .content("""{"residence":"서울시","accountId":123}"""),
+        ).andExpect(status().isBadRequest)
+        repeat(2) {
+            mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, actor.header).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.residence").value("서울시 강남구 101동 202호"))
+                .andExpect(jsonPath("$.version").value(3))
+        }
+        mvc.perform(get(registrationPath).header(HttpHeaders.AUTHORIZATION, actor.header))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.accountStatus").value("ACTIVATED"))
+            .andExpect(jsonPath("$.profile.residence").value("서울시 강남구 101동 202호"))
+            .andExpect(jsonPath("$.profile.workerName").value("홍길동"))
+            .andExpect(jsonPath("$.profile.specialties[0]").value("BLOCKAGE"))
+            .andExpect(jsonPath("$.profile.activityRegions[0]").value("서울"))
+            .andExpect(jsonPath("$.profile.equipment[0]").value("장비"))
+    }
+
+    @Test
+    fun `본인 전문 분야와 활동 지역을 저장하고 후보 검색은 전문 분야를 반영한다`() {
+        // given
+        val actor = driver()
+        val admin = admin()
+        val application = request()
+        val registered = submit(
+            actor,
+            application.copy(
+                profile = application.profile.copy(
+                    specialties = listOf(WorkType.BLOCKAGE, WorkType.INTERIOR_LEAK),
+                    activityRegions = listOf("서울", "경기 용인시"),
+                ),
+            ),
+        )
+        val path = "/api/v1/drivers/me/profile/dispatch-criteria"
+        val body = """{"expectedVersion":2,"specialties":["BOILER","INTERIOR_LEAK"],"activityRegions":[" 서울 강남구 ","경기 성남시"]}"""
+        val driverId = registered.driverId
+        fun candidateIds(type: com.allcheck.operations.WorkType, area: String) = operationsDrivers
+            .candidates(CandidateContext(type, SiteCoordinates(127.0, 37.5, area), 10, Instant.now())).map { it.driverId }
+        fun update(actor: Actor, payload: String) = mvc.perform(
+            put(path).header(HttpHeaders.AUTHORIZATION, actor.header).contentType(MediaType.APPLICATION_JSON).content(payload),
+        )
+
+        // when & then
+        mvc.perform(put(path).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isUnauthorized)
+        update(admin, body).andExpect(status().isForbidden)
+        update(actor, body).andExpect(status().isForbidden)
+        decide(admin, driverId, DriverApprovalRequest(1, ApprovalDecision.APPROVE, null))
+        markReady(actor)
+        assertThat(candidateIds(com.allcheck.operations.WorkType.BLOCKAGE, "서울특별시 강남구 역삼동")).contains(driverId)
+        assertThat(candidateIds(com.allcheck.operations.WorkType.BOILER, "서울특별시 강남구 역삼동")).doesNotContain(driverId)
+
+        update(actor, """{"expectedVersion":2,"specialties":[],"activityRegions":["서울"]}""").andExpect(status().isBadRequest)
+        update(actor, """{"expectedVersion":2,"specialties":["BOILER"],"activityRegions":["서울"," 서울 "]}""").andExpect(status().isBadRequest)
+        repeat(2) {
+            update(actor, body).andExpect(status().isOk)
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(jsonPath("$.version").value(3))
+                .andExpect(jsonPath("$.profile.specialties[0]").value("BOILER"))
+                .andExpect(jsonPath("$.profile.activityRegions[0]").value("서울 강남구"))
+        }
+        update(actor, """{"expectedVersion":2,"specialties":["BLOCKAGE"],"activityRegions":["서울"]}""")
+            .andExpect(status().isConflict).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"))
+        update(actor, """{"expectedVersion":3,"specialties":["INTERIOR_LEAK","BOILER"],"activityRegions":["경기 성남시","서울 강남구"]}""")
+            .andExpect(status().isOk).andExpect(jsonPath("$.version").value(4))
+
+        mvc.perform(get(registrationPath).header(HttpHeaders.AUTHORIZATION, actor.header))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.accountStatus").value("ACTIVATED"))
+            .andExpect(jsonPath("$.profile.specialties[0]").value("INTERIOR_LEAK"))
+            .andExpect(jsonPath("$.profile.activityRegions[0]").value("경기 성남시"))
+            .andExpect(jsonPath("$.profile.equipment[0]").value("장비"))
+            .andExpect(jsonPath("$.profile.residence").value("서울시"))
+        mvc.perform(get("/api/v1/drivers/$driverId").header(HttpHeaders.AUTHORIZATION, admin.header))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.profile.specialties[1]").value("BOILER"))
+            .andExpect(jsonPath("$.profile.activityRegions[1]").value("서울 강남구"))
+        assertThat(candidateIds(com.allcheck.operations.WorkType.BOILER, "서울특별시 강남구 역삼동")).contains(driverId)
+        assertThat(candidateIds(com.allcheck.operations.WorkType.BLOCKAGE, "서울특별시 강남구 역삼동")).doesNotContain(driverId)
+        assertThat(candidateIds(com.allcheck.operations.WorkType.INTERIOR_LEAK, "경기도 용인시")).contains(driverId)
+    }
+
+    @Test
     fun `진행 중 동일 멱등성 키는 409이고 커밋 후 재시도는 최초 성공을 재현한다`() {
         // given
         val actor = driver()
@@ -531,23 +637,23 @@ class DriverRegistrationIntegrationTest @Autowired constructor(
     }
 
     @Test
-    fun `인증된 접수와 배차는 실제 기사 자격 기기 매핑과 작업 점유로 이어진다`() {
+    fun `배차 검색과 수락은 활동 지역과 관계없이 기사 위치와 현장 좌표 사이의 거리를 검증한다`() {
         // given
         val admin = admin()
         val otherAdmin = admin(AdminRole.SUB)
         val actor = driver()
-        val otherRegion = driver()
+        val distant = driver()
         val profile = request().profile
-        val eligible = submit(actor, request().copy(profile = profile.copy(activityRegions = listOf("서울 강남구"))))
-        val ineligible = submit(otherRegion, request().copy(profile = profile.copy(activityRegions = listOf("서울 강동구"))))
+        val eligible = submit(actor, request().copy(profile = profile.copy(residence = "부산", activityRegions = listOf("부산"))))
+        val ineligible = submit(distant, request().copy(profile = profile.copy(activityRegions = listOf("서울 강남구"))))
         assertThat(actor.accountId).isNotEqualTo(eligible.driverId)
         setAvailability(actor, "READY").andExpect(status().isForbidden)
         decide(admin, eligible.driverId, DriverApprovalRequest(1, ApprovalDecision.APPROVE))
         decide(admin, ineligible.driverId, DriverApprovalRequest(1, ApprovalDecision.APPROVE))
         mvc.perform(get("/api/v1/drivers/me/availability").header(HttpHeaders.AUTHORIZATION, actor.header))
             .andExpect(status().isOk).andExpect(jsonPath("$.availability").value("UNAVAILABLE"))
-        markReady(actor)
-        markReady(otherRegion)
+        markReady(actor, longitude = 127.01)
+        markReady(distant, longitude = 127.3)
         registerDevice(actor, "ack31-eligible", "eligible-fcm-token")
 
         val reception = mvc.perform(
@@ -594,9 +700,16 @@ class DriverRegistrationIntegrationTest @Autowired constructor(
         val offerId = "offer_${delivery.subjectId}"
 
         // then
-        mvc.perform(get("/api/v1/dispatch-offers/$offerId").header(HttpHeaders.AUTHORIZATION, otherRegion.header)).andExpect(status().isNotFound)
-        mvc.perform(get("/api/v1/dispatch-offers/$offerId").header(HttpHeaders.AUTHORIZATION, actor.header))
+        mvc.perform(get("/api/v1/drivers/me/dispatch-offers").header(HttpHeaders.AUTHORIZATION, distant.header))
+            .andExpect(status().isOk).andExpect(jsonPath("$.items").isEmpty)
+        mvc.perform(get("/api/v1/dispatch-offers/$offerId").header(HttpHeaders.AUTHORIZATION, distant.header)).andExpect(status().isNotFound)
+        val offer = mvc.perform(get("/api/v1/dispatch-offers/$offerId").header(HttpHeaders.AUTHORIZATION, actor.header))
             .andExpect(status().isOk).andExpect(jsonPath("$.addressArea").value("서울특별시 강남구 역삼동"))
+            .andReturn().response.contentAsString.let(mapper::readTree)
+        assertThat(offer["distanceMeters"].asDouble()).isBetween(870.0, 900.0)
+        markReady(actor, longitude = 127.3)
+        mvc.perform(acceptOffer(actor, offerId, "outside-radius"))
+            .andExpect(status().isConflict).andExpect(jsonPath("$.code").value("DRIVER_NOT_ELIGIBLE"))
         val issueAt = Instant.now()
         sendLocation(actor, """{"issue":"PERMISSION_DENIED","occurredAt":"$issueAt"}""")
             .andExpect(status().isOk).andExpect(jsonPath("$.locationUsability").value("MISSING"))
@@ -1094,10 +1207,10 @@ class DriverRegistrationIntegrationTest @Autowired constructor(
             .contentType(MediaType.APPLICATION_JSON).content("""{"availability":"$availability"}"""),
     )
 
-    private fun markReady(actor: Actor) {
+    private fun markReady(actor: Actor, longitude: Double = 127.0) {
         setAvailability(actor, "READY").andExpect(status().isOk)
         val now = Instant.now()
-        sendLocation(actor, """{"latitude":37.5,"longitude":127.0,"accuracyMeters":10,"measuredAt":"$now"}""")
+        sendLocation(actor, """{"latitude":37.5,"longitude":$longitude,"accuracyMeters":10,"measuredAt":"$now"}""")
             .andExpect(status().isOk).andExpect(jsonPath("$.locationUsability").value("VALID"))
     }
 

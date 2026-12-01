@@ -131,6 +131,15 @@ The `analysisRequestId` AI envelope is confirmed. RECEPTION_AI_CONTRACT is optio
 analysis-request-id-v1; setting an incompatible contract fails startup. STT/analyze endpoints are still to be
 deployed by the AI service (the current AI application only implements health).
 
+## Driver Dispatch Criteria
+
+`PUT /api/v1/drivers/me/profile/dispatch-criteria` accepts `expectedVersion`, `specialties`, and `activityRegions`.
+It replaces both collections for the authenticated active driver and returns the current `DriverRegistrationView`
+with `Cache-Control: no-store`. The client uses the version from `GET /api/v1/drivers/me/registration` when
+opening the form. A stale update that would change the stored lists returns `409 VERSION_CONFLICT`. Repeating
+an already applied update returns the current view. Candidate search and acceptance read the saved specialties.
+Activity regions are stored and shown with the driver profile.
+
 ## Operations Integration
 
 Implemented operations routes are declared in `operations.coordination.presentation.api.OperationsApi`.
@@ -150,10 +159,10 @@ their account ID. Drivers use the driver ID resolved from their account ID throu
 Unsupported principals and accounts without current driver access return 403.
 
 `OperationsDrivers` is a required dependency. The driver API applies account eligibility, standby status,
-specialty, and the configured location validity period. The operations adapter matches the service area and
-returns the candidate's WGS84 coordinates, measurement time, and validity period. Search distinguishes a
-complete empty result from a lookup failure. Operations rechecks location freshness and filters by PostGIS
-distance, existing work occupancy, and past cancellations for the same request.
+specialty, and the configured location validity period. The operations adapter returns the candidate's WGS84
+coordinates, measurement time, and validity period. Search distinguishes a complete empty result from a
+lookup failure. Operations uses only the latest valid driver coordinates and the confirmed customer address
+coordinates for the PostGIS distance check. It also applies workload and same-request cancellation exclusions.
 `lockForAcceptance` is a short local module call joining the acceptance transaction. Its implementation must
 lock authoritative profile/availability/location state, or provide equivalent version protection through commit;
 it must not make an HTTP call under the operations lock. Lock order is request, operations driver guard, then

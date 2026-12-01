@@ -15,7 +15,7 @@ import org.springframework.transaction.CannotCreateTransactionException
 class DriverDispatchAdapter(private val drivers: DriverDispatchOperations) : OperationsDrivers {
     override fun candidates(context: CandidateContext): List<DriverCandidate> = try {
         drivers.candidates(context.workType.name, context.observedAt)
-            .mapNotNull { it.forSite(context) }
+            .map { it.toCandidate() }
     } catch (_: TransientDataAccessException) {
         throw DriverLookupException(retryable = true)
     } catch (_: RecoverableDataAccessException) {
@@ -24,10 +24,7 @@ class DriverDispatchAdapter(private val drivers: DriverDispatchOperations) : Ope
         throw DriverLookupException(retryable = true)
     }
 
-    override fun lockForAcceptance(driverId: Long, context: CandidateContext): DriverCandidate? = drivers.lockCandidate(driverId, context.workType.name)?.forSite(context)
+    override fun lockForAcceptance(driverId: Long, context: CandidateContext): DriverCandidate? = drivers.lockCandidate(driverId, context.workType.name)?.toCandidate()
 
-    private fun DispatchDriver.forSite(context: CandidateContext): DriverCandidate? {
-        if (serviceAreas.none { AdministrativeArea.serves(it, context.site.area) }) return null
-        return DriverCandidate(driverId, longitude, latitude, measuredAt, locationValidity)
-    }
+    private fun DispatchDriver.toCandidate() = DriverCandidate(driverId, longitude, latitude, measuredAt, locationValidity)
 }

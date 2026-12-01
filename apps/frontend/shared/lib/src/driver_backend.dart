@@ -122,6 +122,49 @@ class DriverOnboardingBackend implements FrontendBackend, ChatConnection {
             ? '갱신됨 · $local'
             : '위치 확인 필요 · $local';
         return result;
+      case 'drivers/residence':
+        final result = await _session._request(
+          operation,
+          {'residence': data['residence']},
+          path: 'drivers/me/profile/residence',
+          method: 'PUT',
+        );
+        _checkGeneration(generation);
+        final registration = _registration;
+        final residence = result['residence'];
+        final version = result['version'];
+        if (registration == null || residence is! String || version is! int) {
+          throw const ServiceFailure(0, '서버 응답 형식을 확인해 주세요.');
+        }
+        if (version >= (registration['version'] as num? ?? 0)) {
+          final profile = registration['profile'] as ApiData;
+          _registration = {
+            ...registration,
+            'version': version,
+            'profile': {...profile, 'residence': residence},
+          };
+        }
+        return {'state': _state()};
+      case 'drivers/dispatch-criteria':
+        final result = await _session._request(
+          operation,
+          {
+            'expectedVersion': data['expectedVersion'],
+            'specialties': _specialtyCodes(data['specialties'] as List),
+            'activityRegions': data['activityRegions'],
+          },
+          path: 'drivers/me/profile/dispatch-criteria',
+          method: 'PUT',
+        );
+        _checkGeneration(generation);
+        final version = result['version'];
+        if (version is! int || result['profile'] is! ApiData) {
+          throw const ServiceFailure(0, '서버 응답 형식을 확인해 주세요.');
+        }
+        if (version >= (_registration?['version'] as num? ?? 0)) {
+          _registration = result;
+        }
+        return {'state': _state()};
       case 'auth/kakao':
         final login = await _session.call(operation, {
           'kakaoAccessToken': data['accessToken'],
@@ -207,7 +250,10 @@ class DriverOnboardingBackend implements FrontendBackend, ChatConnection {
         path: 'drivers/me/registration',
       );
       _checkGeneration(generation);
-      _registration = registration;
+      if ((registration['version'] as num? ?? 0) >=
+          (_registration?['version'] as num? ?? 0)) {
+        _registration = registration;
+      }
     } on ServiceFailure catch (error) {
       _checkGeneration(generation);
       if (error.status != 404 || error.code != 'DRIVER_NOT_FOUND') rethrow;
@@ -240,17 +286,22 @@ class DriverOnboardingBackend implements FrontendBackend, ChatConnection {
     '보일러': 'BOILER',
     '방수': 'WATERPROOFING',
   };
-  ApiData _requestRegistration(ApiData flat) {
-    final specialties = (flat['specialties'] as List).map((value) {
+  static List<String> _specialtyCodes(List values) {
+    final specialties = values.map((value) {
       final workType = _workTypes[value];
       if (workType == null) {
-        throw const ServiceFailure(400, '현재 가입 가능한 전문 분야를 선택해 주세요.');
+        throw const ServiceFailure(400, '지원하는 전문 분야를 선택해 주세요.');
       }
       return workType;
     }).toList();
     if (specialties.isEmpty || specialties.length > 3) {
       throw const ServiceFailure(400, '전문 분야는 1~3개만 선택해 주세요.');
     }
+    return specialties;
+  }
+
+  ApiData _requestRegistration(ApiData flat) {
+    final specialties = _specialtyCodes(flat['specialties'] as List);
     final accountNumber = flat['bankAccount'] as String? ?? '';
     if (accountNumber.length < 6 || accountNumber.length > 30 ||
         !RegExp(r'^[0-9]+(?:-[0-9]+)*$').hasMatch(accountNumber)) {

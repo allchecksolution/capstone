@@ -65,8 +65,8 @@ class DriverDispatchStateService(
 
     override fun candidates(workType: String, observedAt: Instant): List<DispatchDriver> {
         val rows = states.candidates(null, WorkType.valueOf(workType), observedAt.minus(locationValidity), observedAt)
-        val active = identity.activeDriverAccountIds(rows.map { it.accountId }.distinct())
-        return snapshots(rows.filter { it.accountId in active })
+        val active = identity.activeDriverAccountIds(rows.map { it.accountId })
+        return rows.filter { it.accountId in active }.map { it.snapshot() }
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -74,20 +74,10 @@ class DriverDispatchStateService(
         driverAccess.lockActiveDriver(driverId)
         val observedAt = clock.instant()
         val rows = states.candidates(driverId, WorkType.valueOf(workType), observedAt.minus(locationValidity), observedAt)
-        return snapshots(rows).singleOrNull()
+        return rows.singleOrNull()?.snapshot()
     }
 
-    private fun snapshots(rows: List<DispatchDriverRow>): List<DispatchDriver> = rows.groupBy { it.driverId }.map { (id, group) ->
-        val location = group.first()
-        DispatchDriver(
-            id,
-            group.mapTo(mutableSetOf()) { it.region },
-            location.longitude,
-            location.latitude,
-            location.measuredAt,
-            locationValidity,
-        )
-    }
+    private fun DispatchDriverRow.snapshot() = DispatchDriver(driverId, longitude, latitude, measuredAt, locationValidity)
 
     private fun lockDriver(accountId: Long): Driver {
         identity.lockActiveDriverAccount(accountId)

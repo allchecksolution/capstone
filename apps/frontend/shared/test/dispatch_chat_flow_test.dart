@@ -196,6 +196,165 @@ Future<void> signInAdmin(WidgetTester tester, FrontendBackend backend) async {
 }
 
 void main() {
+  testWidgets('saves the signed-in driver residence through the server', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final requests = <http.Request>[];
+    final store = AppStore(AppRole.driver);
+    var address = '테스트 주소';
+    final backend = DriverOnboardingBackend(
+      'https://api.example.com',
+      client: MockClient((request) async {
+        switch (request.url.path) {
+          case '/api/v1/auth/sessions/kakao':
+            return kakaoTokens();
+          case '/api/v1/drivers/me/registration':
+            final data = registration('ACTIVATED');
+            (data['profile'] as Map)['residence'] = address;
+            return jsonResponse(data);
+          case '/api/v1/drivers/me/availability':
+            return jsonResponse({'availability': 'UNAVAILABLE'});
+          case '/api/v1/drivers/me/profile/residence':
+            requests.add(request);
+            address = (jsonDecode(request.body) as Map)['residence'] as String;
+            return jsonResponse({'residence': address, 'version': 3});
+          default:
+            throw StateError(
+              'Unexpected request ${request.method} ${request.url.path}',
+            );
+        }
+      }),
+    );
+    addTearDown(backend.close);
+    await signInDriver(tester, backend, store: store);
+    await tapText(tester, '더보기');
+    await tapText(tester, '내 정보 수정');
+    final addressField = find.widgetWithText(TextFormField, '거주지 주소 *');
+    expect(tester.widget<TextFormField>(addressField).initialValue, '테스트 주소');
+
+    await tester.enterText(addressField, ' ');
+    await tapText(tester, '저장');
+    expect(find.text('거주지 주소를 입력해 주세요.'), findsOneWidget);
+    expect(requests, isEmpty);
+
+    await tester.enterText(addressField, '  서울시 강남구 101동 202호  ');
+    await tapText(tester, '저장');
+    expect(requests.single.method, 'PUT');
+    expect(requests.single.headers['Authorization'], 'Bearer driver-token');
+    expect(jsonDecode(requests.single.body), {'residence': '서울시 강남구 101동 202호'});
+    expect(store.profile['address'], '서울시 강남구 101동 202호');
+    expect(store.account?['version'], 3);
+    await tapText(tester, '내 정보 수정');
+    expect(
+      tester.widget<TextFormField>(addressField).initialValue,
+      '서울시 강남구 101동 202호',
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('saves dispatch criteria and keeps existing custom regions', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final requests = <http.Request>[];
+    final store = AppStore(AppRole.driver);
+    final profileView = registration('ACTIVATED');
+    final profile = profileView['profile'] as Map;
+    profile['activityRegions'] = ['서울 강남구', '서울 중구'];
+    final backend = DriverOnboardingBackend(
+      'https://api.example.com',
+      client: MockClient((request) async {
+        switch (request.url.path) {
+          case '/api/v1/auth/sessions/kakao':
+            return kakaoTokens();
+          case '/api/v1/drivers/me/registration':
+            return jsonResponse(profileView);
+          case '/api/v1/drivers/me/availability':
+            return jsonResponse({'availability': 'UNAVAILABLE'});
+          case '/api/v1/drivers/me/profile/dispatch-criteria':
+            requests.add(request);
+            final body = jsonDecode(request.body) as Map;
+            if (requests.length == 1) {
+              profileView['version'] = 3;
+              return jsonResponse({'code': 'VERSION_CONFLICT'}, 409);
+            }
+            profileView['version'] = 4;
+            profile['specialties'] = body['specialties'];
+            profile['activityRegions'] = body['activityRegions'];
+            return jsonResponse(profileView);
+          default:
+            throw StateError(
+              'Unexpected request ${request.method} ${request.url.path}',
+            );
+        }
+      }),
+    );
+    addTearDown(backend.close);
+    await signInDriver(tester, backend, store: store);
+    await tapText(tester, '더보기');
+    await tapText(tester, '전문 분야 및 활동 지역');
+
+    bool selected(String label) => tester
+        .widget<FilterChip>(find.widgetWithText(FilterChip, label))
+        .selected;
+    Future<void> toggle(String label) async {
+      final chip = find.widgetWithText(FilterChip, label);
+      await tester.ensureVisible(chip);
+      await tester.pumpAndSettle();
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+    }
+
+    expect(selected('서울 중구'), isTrue);
+    await toggle('막힘');
+    await tapText(tester, '저장');
+    expect(find.text('전문 분야는 1~3개를 선택해 주세요.'), findsOneWidget);
+    expect(requests, isEmpty);
+
+    await toggle('보일러');
+    await tapText(tester, '저장');
+    expect(requests.single.method, 'PUT');
+    expect(requests.single.headers['Authorization'], 'Bearer driver-token');
+    expect(jsonDecode(requests.single.body), {
+      'expectedVersion': 2,
+      'specialties': ['BOILER'],
+      'activityRegions': ['서울 강남구', '서울 중구'],
+    });
+    expect(selected('보일러'), isTrue);
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '저장'))
+          .onPressed,
+      isNull,
+    );
+
+    tester
+        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger).first)
+        .removeCurrentSnackBar();
+    await tester.pumpAndSettle();
+    await tapText(tester, '최신 정보 불러오기');
+    expect(selected('막힘'), isTrue);
+    await toggle('보일러');
+    await toggle('서울 서초구');
+    await tapText(tester, '저장');
+    expect(jsonDecode(requests.last.body), {
+      'expectedVersion': 3,
+      'specialties': ['BLOCKAGE', 'BOILER'],
+      'activityRegions': ['서울 강남구', '서울 중구', '서울 서초구'],
+    });
+    expect(store.profile['specialties'], ['막힘', '보일러']);
+    expect(store.profile['regions'], ['서울 강남구', '서울 중구', '서울 서초구']);
+    expect(store.account?['version'], 4);
+    await tapText(tester, '전문 분야 및 활동 지역');
+    expect(selected('보일러'), isTrue);
+    expect(selected('서울 서초구'), isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'withdraws the driver only after confirmation and clears the session',
     (tester) async {

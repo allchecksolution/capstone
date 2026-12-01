@@ -32,6 +32,7 @@ part 'src/shell.dart';
 part 'src/admin.dart';
 part 'src/admin_accounts.dart';
 part 'src/driver.dart';
+part 'src/driver_dispatch_criteria.dart';
 part 'src/registration_fields.dart';
 part 'src/business_ocr.dart';
 part 'src/files.dart';

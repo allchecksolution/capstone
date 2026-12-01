@@ -26,12 +26,6 @@ internal object AdministrativeArea {
         "서울시" to "서울",
     )
 
-    fun serves(selectedRegion: String, siteArea: String): Boolean {
-        val selected = parts(selectedRegion)
-        val site = parts(siteArea)
-        return selected.isNotEmpty() && site.take(selected.size) == selected
-    }
-
     fun regionPrefix(value: String): Pair<Set<String>, List<String>> {
         val normalized = parts(value)
         val first = normalized.first()
