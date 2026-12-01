@@ -25,6 +25,8 @@ class DriverRegistrationService(
     private val queries: DriverQueryService,
     private val limits: RequestLimitService,
 ) {
+    fun changeResidence(accountId: Long, residence: String) = commands.changeResidence(accountId, residence)
+
     /** 입력 단계의 확인 결과는 저장하지 않으며, 최종 신청 시 반드시 다시 검증한다. */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     fun verifyBusiness(identity: BusinessIdentity): VerifiedBusinessIdentity {

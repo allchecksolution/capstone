@@ -13,6 +13,7 @@ import com.allcheck.driver.infrastructure.repository.notification.DriverNotifica
 import com.allcheck.driver.infrastructure.repository.registration.DriverHistoryRepository
 import com.allcheck.driver.infrastructure.repository.registration.DriverRepository
 import com.allcheck.driver.presentation.dto.response.registration.DriverRegistrationResult
+import com.allcheck.driver.presentation.dto.response.registration.DriverResidenceResponse
 import com.allcheck.global.exception.BusinessException
 import com.allcheck.identity.IdentityAccountOperations
 import org.springframework.stereotype.Service
@@ -31,6 +32,15 @@ class DriverRegistrationTransactions(
     private val mapper: JsonMapper,
     private val clock: Clock = Clock.systemUTC(),
 ) {
+    @Transactional
+    fun changeResidence(accountId: Long, residence: String): DriverResidenceResponse {
+        identity.lockActiveDriverAccount(accountId)
+        val driver = drivers.findByAccountIdForUpdate(accountId) ?: throw BusinessException(DriverErrorCode.DRIVER_NOT_FOUND)
+        driver.changeResidence(residence)
+        drivers.flush()
+        return DriverResidenceResponse(driver.profile.residence, driver.version)
+    }
+
     @Transactional
     fun submit(accountId: Long, key: String, request: RegisterDriverCommand, verified: VerifiedBusinessIdentity): DriverCommandResult<DriverRegistrationResult> = idempotency.execute(accountId, "POST:/api/v1/drivers/me/registration", key, request, DriverRegistrationResult::class.java) {
         identity.lockActiveDriverAccount(accountId)

@@ -44,4 +44,19 @@ class DriverProfile(
             "Settlement account number must contain numeric groups, not a mask."
         }
     }
+
+    fun withResidence(residence: String): DriverProfile = DriverProfile(
+        workerName,
+        phone,
+        email,
+        residence,
+        vehicleNumber,
+        bankName,
+        accountNumber,
+        holderName,
+        taxInvoiceEmail,
+        specialties.toList(),
+        activityRegions.toList(),
+        equipment.toList(),
+    )
 }

@@ -186,6 +186,63 @@ Future<void> signInAdmin(WidgetTester tester, FrontendBackend backend) async {
 }
 
 void main() {
+  testWidgets('saves the signed-in driver residence through the server', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final requests = <http.Request>[];
+    final store = AppStore(AppRole.driver);
+    var address = '테스트 주소';
+    final backend = DriverOnboardingBackend(
+      'https://api.example.com',
+      client: MockClient((request) async {
+        switch (request.url.path) {
+          case '/api/v1/auth/sessions/kakao':
+            return kakaoTokens();
+          case '/api/v1/drivers/me/registration':
+            final data = registration('ACTIVATED');
+            (data['profile'] as Map)['residence'] = address;
+            return jsonResponse(data);
+          case '/api/v1/drivers/me/availability':
+            return jsonResponse({'availability': 'UNAVAILABLE'});
+          case '/api/v1/drivers/me/profile/residence':
+            requests.add(request);
+            address = (jsonDecode(request.body) as Map)['residence'] as String;
+            return jsonResponse({'residence': address, 'version': 3});
+          default:
+            throw StateError(
+              'Unexpected request ${request.method} ${request.url.path}',
+            );
+        }
+      }),
+    );
+    addTearDown(backend.close);
+    await signInDriver(tester, backend, store: store);
+    await tapText(tester, '더보기');
+    await tapText(tester, '내 정보 수정');
+    final addressField = find.widgetWithText(TextFormField, '거주지 주소 *');
+    expect(tester.widget<TextFormField>(addressField).initialValue, '테스트 주소');
+
+    await tester.enterText(addressField, ' ');
+    await tapText(tester, '저장');
+    expect(find.text('거주지 주소를 입력해 주세요.'), findsOneWidget);
+    expect(requests, isEmpty);
+
+    await tester.enterText(addressField, '  서울시 강남구 101동 202호  ');
+    await tapText(tester, '저장');
+    expect(requests.single.method, 'PUT');
+    expect(requests.single.headers['Authorization'], 'Bearer driver-token');
+    expect(jsonDecode(requests.single.body), {'residence': '서울시 강남구 101동 202호'});
+    expect(store.profile['address'], '서울시 강남구 101동 202호');
+    expect(store.account?['version'], 3);
+    await tapText(tester, '내 정보 수정');
+    expect(
+      tester.widget<TextFormField>(addressField).initialValue,
+      '서울시 강남구 101동 202호',
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'withdraws the driver only after confirmation and clears the session',
     (tester) async {

@@ -446,6 +446,46 @@ class DriverRegistrationIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun `활성 기사는 본인 거주지만 수정할 수 있고 다시 조회해도 반영된다`() {
+        // given
+        val actor = driver()
+        val admin = admin()
+        val registered = submit(actor, request())
+        val path = "/api/v1/drivers/me/profile/residence"
+        val body = """{"residence":" 서울시 강남구 101동 202호 "}"""
+
+        // when & then
+        mvc.perform(put(path).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isUnauthorized)
+        mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, admin.header).contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isForbidden)
+        mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, actor.header).contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isForbidden)
+        decide(admin, registered.driverId, DriverApprovalRequest(1, ApprovalDecision.APPROVE, null))
+        mvc.perform(
+            put(path).header(HttpHeaders.AUTHORIZATION, actor.header).contentType(MediaType.APPLICATION_JSON)
+                .content("""{"residence":"   "}"""),
+        ).andExpect(status().isBadRequest)
+        mvc.perform(
+            put(path).header(HttpHeaders.AUTHORIZATION, actor.header).contentType(MediaType.APPLICATION_JSON)
+                .content("""{"residence":"서울시","accountId":123}"""),
+        ).andExpect(status().isBadRequest)
+        repeat(2) {
+            mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, actor.header).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.residence").value("서울시 강남구 101동 202호"))
+                .andExpect(jsonPath("$.version").value(3))
+        }
+        mvc.perform(get(registrationPath).header(HttpHeaders.AUTHORIZATION, actor.header))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.accountStatus").value("ACTIVATED"))
+            .andExpect(jsonPath("$.profile.residence").value("서울시 강남구 101동 202호"))
+            .andExpect(jsonPath("$.profile.workerName").value("홍길동"))
+            .andExpect(jsonPath("$.profile.specialties[0]").value("BLOCKAGE"))
+            .andExpect(jsonPath("$.profile.activityRegions[0]").value("서울"))
+            .andExpect(jsonPath("$.profile.equipment[0]").value("장비"))
+    }
+
+    @Test
     fun `진행 중 동일 멱등성 키는 409이고 커밋 후 재시도는 최초 성공을 재현한다`() {
         // given
         val actor = driver()

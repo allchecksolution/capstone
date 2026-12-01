@@ -290,6 +290,8 @@ the application revision, and preserves earlier submitted snapshots and review a
 Review and membership changes must reject a stale version instead of overwriting a newer decision.
 Approval alone does not set availability to READY or create a work assignment. An active driver without a saved dispatch state starts as UNAVAILABLE.
 
+An active driver may update the residence address on their own personal profile. Persist the current address separately from the submitted application snapshots. Residence changes preserve registration status and application history. Dispatch uses the driver's latest reported GPS position and registered service areas.
+
 Withdrawal requires an active membership, explicit confirmation, and no unfinished work, including revisit
 or report-submission waiting. Commit WITHDRAWN, authentication-account deactivation, and revocation of all
 sessions/device bindings together. Preserve the Kakao link and registration/review/work history. Assignment

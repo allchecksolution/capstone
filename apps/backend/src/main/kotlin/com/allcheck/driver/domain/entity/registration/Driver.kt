@@ -5,6 +5,7 @@ import com.allcheck.driver.domain.vo.registration.DriverAccountStatus
 import com.allcheck.driver.domain.vo.registration.DriverProfile
 import com.allcheck.driver.exception.DriverErrorCode
 import com.allcheck.global.exception.BusinessException
+import com.allcheck.global.exception.GlobalErrorCode
 import jakarta.persistence.CascadeType
 import jakarta.persistence.Column
 import jakarta.persistence.Embedded
@@ -100,6 +101,13 @@ class Driver(
         requirePending()
         if (business.operatingStatus != BusinessOperatingStatus.CONTINUING) throw BusinessException(DriverErrorCode.APPROVAL_PRECONDITION_FAILED)
         accountStatus = DriverAccountStatus.ACTIVATED
+    }
+
+    fun changeResidence(residence: String) {
+        requireActive()
+        val address = residence.trim()
+        if (address.isEmpty() || address.length > 200) throw BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE)
+        if (profile.residence != address) profile = profile.withResidence(address)
     }
 
     fun reject(reason: String, now: Instant) {
