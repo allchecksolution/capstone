@@ -2,17 +2,20 @@ package com.allcheck.driver.application.registration
 
 import com.allcheck.driver.application.command.DriverCommandResult
 import com.allcheck.driver.application.command.DriverIdempotencyService
+import com.allcheck.driver.application.query.view
 import com.allcheck.driver.application.registration.RegisterDriverCommand
 import com.allcheck.driver.application.registration.ResubmitDriverCommand
 import com.allcheck.driver.domain.entity.notification.DriverNotificationEvent
 import com.allcheck.driver.domain.entity.registration.Driver
 import com.allcheck.driver.domain.entity.registration.DriverHistory
 import com.allcheck.driver.domain.vo.registration.VerifiedBusinessIdentity
+import com.allcheck.driver.domain.vo.registration.WorkType
 import com.allcheck.driver.exception.DriverErrorCode
 import com.allcheck.driver.infrastructure.repository.notification.DriverNotificationEventRepository
 import com.allcheck.driver.infrastructure.repository.registration.DriverHistoryRepository
 import com.allcheck.driver.infrastructure.repository.registration.DriverRepository
 import com.allcheck.driver.presentation.dto.response.registration.DriverRegistrationResult
+import com.allcheck.driver.presentation.dto.response.registration.DriverRegistrationView
 import com.allcheck.driver.presentation.dto.response.registration.DriverResidenceResponse
 import com.allcheck.global.exception.BusinessException
 import com.allcheck.identity.IdentityAccountOperations
@@ -39,6 +42,20 @@ class DriverRegistrationTransactions(
         driver.changeResidence(residence)
         drivers.flush()
         return DriverResidenceResponse(driver.profile.residence, driver.version)
+    }
+
+    @Transactional
+    fun changeDispatchCriteria(
+        accountId: Long,
+        expectedVersion: Long,
+        specialties: List<WorkType>,
+        activityRegions: List<String>,
+    ): DriverRegistrationView {
+        identity.lockActiveDriverAccount(accountId)
+        val driver = drivers.findByAccountIdForUpdate(accountId) ?: throw BusinessException(DriverErrorCode.DRIVER_NOT_FOUND)
+        driver.changeDispatchCriteria(expectedVersion, specialties, activityRegions)
+        drivers.flush()
+        return driver.view()
     }
 
     @Transactional

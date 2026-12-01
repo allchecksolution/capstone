@@ -3,6 +3,7 @@ package com.allcheck.driver.domain.entity.registration
 import com.allcheck.driver.domain.vo.registration.BusinessOperatingStatus
 import com.allcheck.driver.domain.vo.registration.DriverAccountStatus
 import com.allcheck.driver.domain.vo.registration.DriverProfile
+import com.allcheck.driver.domain.vo.registration.WorkType
 import com.allcheck.driver.exception.DriverErrorCode
 import com.allcheck.global.exception.BusinessException
 import com.allcheck.global.exception.GlobalErrorCode
@@ -108,6 +109,18 @@ class Driver(
         val address = residence.trim()
         if (address.isEmpty() || address.length > 200) throw BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE)
         if (profile.residence != address) profile = profile.withResidence(address)
+    }
+
+    fun changeDispatchCriteria(expectedVersion: Long, specialties: List<WorkType>, activityRegions: List<String>) {
+        requireActive()
+        val regions = activityRegions.map(String::trim)
+        val validSpecialties = specialties.size in 1..3 && specialties.distinct().size == specialties.size
+        val validRegions = regions.size in 1..20 && regions.distinct().size == regions.size && regions.all { it.isNotEmpty() && it.length <= 100 }
+        if (!validSpecialties || !validRegions) throw BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE)
+        // An unchanged retry can return the current profile even after its first save advanced the version.
+        if (profile.specialties == specialties && profile.activityRegions == regions) return
+        checkVersion(expectedVersion)
+        profile = profile.withDispatchCriteria(specialties, regions)
     }
 
     fun reject(reason: String, now: Instant) {

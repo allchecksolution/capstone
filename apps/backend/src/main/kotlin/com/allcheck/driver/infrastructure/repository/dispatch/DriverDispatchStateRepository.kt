@@ -9,10 +9,9 @@ import java.time.Instant
 interface DriverDispatchStateRepository : JpaRepository<DriverDispatchState, Long> {
     @Query(
         """
-        select d.id as driverId, d.accountId as accountId, region as region, state.longitude as longitude,
+        select d.id as driverId, d.accountId as accountId, state.longitude as longitude,
             state.latitude as latitude, state.locationEventAt as measuredAt
         from DriverDispatchState state join Driver d on d.id = state.driverId
-        join d.profile.activityRegions region
         where (:driverId is null or d.id = :driverId)
             and d.accountStatus = com.allcheck.driver.domain.vo.registration.DriverAccountStatus.ACTIVATED
             and state.availability = com.allcheck.driver.domain.vo.dispatch.DriverAvailability.READY
@@ -27,7 +26,6 @@ interface DriverDispatchStateRepository : JpaRepository<DriverDispatchState, Lon
 interface DispatchDriverRow {
     val driverId: Long
     val accountId: Long
-    val region: String
     val longitude: Double
     val latitude: Double
     val measuredAt: Instant

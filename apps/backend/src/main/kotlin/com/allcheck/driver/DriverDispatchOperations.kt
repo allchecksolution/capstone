@@ -12,7 +12,6 @@ interface DriverDispatchOperations {
 
 class DispatchDriver(
     val driverId: Long,
-    val serviceAreas: Set<String>,
     val longitude: Double,
     val latitude: Double,
     val measuredAt: Instant,

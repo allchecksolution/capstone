@@ -4,13 +4,13 @@ import com.allcheck.identity.PushTarget
 import java.time.Duration
 import java.time.Instant
 
-/** 활성 계정, 대기 상태, 작업 유형, 서비스 지역을 충족한 기사만 반환한다. */
+/** 활성 계정, 대기 상태, 작업 유형, 최신 위치 조건을 충족한 기사를 반환한다. */
 interface OperationsDrivers {
     /** 후보가 없으면 빈 목록을 반환하고, 조회 실패는 예외로 알린다. */
     fun candidates(context: CandidateContext): List<DriverCandidate>
 
     /**
-     * 수락 트랜잭션에 참여하는 짧은 로컬 조회. 자격·READY·지역·GPS의 권위 있는 행을 잠그거나
+     * 수락 트랜잭션에 참여하는 짧은 로컬 조회. 자격·READY·전문 분야·GPS의 권위 있는 행을 잠그거나
      * 동등한 버전 검증으로 커밋까지 변경 경합을 보호한다. 원격 HTTP 호출을 여기서 수행하지 않는다.
      */
     fun lockForAcceptance(driverId: Long, context: CandidateContext): DriverCandidate?

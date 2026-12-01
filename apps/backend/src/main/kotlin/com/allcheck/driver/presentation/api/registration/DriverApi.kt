@@ -2,6 +2,7 @@ package com.allcheck.driver.presentation.api.registration
 
 import com.allcheck.driver.domain.vo.registration.DriverAccountStatus
 import com.allcheck.driver.presentation.dto.request.registration.BusinessVerificationRequest
+import com.allcheck.driver.presentation.dto.request.registration.DriverDispatchProfileRequest
 import com.allcheck.driver.presentation.dto.request.registration.DriverRegistrationRequest
 import com.allcheck.driver.presentation.dto.request.registration.DriverResidenceRequest
 import com.allcheck.driver.presentation.dto.request.registration.DriverResubmissionRequest
@@ -78,6 +79,15 @@ interface DriverApi {
         @Parameter(hidden = true) @AuthenticationPrincipal principal: AuthPrincipal,
         @Valid @RequestBody request: DriverResidenceRequest,
     ): ResponseEntity<DriverResidenceResponse>
+
+    @PutMapping("/me/profile/dispatch-criteria")
+    @PreAuthorize("hasRole('DRIVER')")
+    @Operation(summary = "활성 기사의 본인 전문 분야와 활동 지역 수정", operationId = "updateMyDispatchCriteria")
+    @ApiResponse(responseCode = "200", description = "저장한 배차 조건이 포함된 현재 기사 정보")
+    fun changeDispatchCriteria(
+        @Parameter(hidden = true) @AuthenticationPrincipal principal: AuthPrincipal,
+        @Valid @RequestBody request: DriverDispatchProfileRequest,
+    ): ResponseEntity<DriverRegistrationView>
 
     @PostMapping("/me/registration")
     @PreAuthorize("hasRole('DRIVER')")

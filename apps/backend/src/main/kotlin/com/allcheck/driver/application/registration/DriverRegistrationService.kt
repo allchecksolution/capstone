@@ -6,6 +6,7 @@ import com.allcheck.driver.application.query.DriverQueryService
 import com.allcheck.driver.domain.vo.registration.BusinessIdentity
 import com.allcheck.driver.domain.vo.registration.BusinessOperatingStatus
 import com.allcheck.driver.domain.vo.registration.VerifiedBusinessIdentity
+import com.allcheck.driver.domain.vo.registration.WorkType
 import com.allcheck.driver.exception.DriverErrorCode
 import com.allcheck.driver.infrastructure.registration.NtsBusinessClient
 import com.allcheck.driver.presentation.dto.response.registration.DriverRegistrationResult
@@ -26,6 +27,13 @@ class DriverRegistrationService(
     private val limits: RequestLimitService,
 ) {
     fun changeResidence(accountId: Long, residence: String) = commands.changeResidence(accountId, residence)
+
+    fun changeDispatchCriteria(
+        accountId: Long,
+        expectedVersion: Long,
+        specialties: List<WorkType>,
+        activityRegions: List<String>,
+    ) = commands.changeDispatchCriteria(accountId, expectedVersion, specialties, activityRegions)
 
     /** 입력 단계의 확인 결과는 저장하지 않으며, 최종 신청 시 반드시 다시 검증한다. */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

@@ -45,7 +45,18 @@ class DriverProfile(
         }
     }
 
-    fun withResidence(residence: String): DriverProfile = DriverProfile(
+    fun withResidence(residence: String): DriverProfile = copy(residence = residence)
+
+    fun withDispatchCriteria(specialties: List<WorkType>, activityRegions: List<String>): DriverProfile = copy(
+        specialties = specialties,
+        activityRegions = activityRegions,
+    )
+
+    private fun copy(
+        residence: String = this.residence,
+        specialties: List<WorkType> = this.specialties,
+        activityRegions: List<String> = this.activityRegions,
+    ): DriverProfile = DriverProfile(
         workerName,
         phone,
         email,

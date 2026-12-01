@@ -36,6 +36,26 @@ extension PlatformScreens on _WorkflowShellState {
         !developmentSession) {
       return driverResidenceSettings();
     }
+    if (id == 'work' &&
+        widget.backend is DriverOnboardingBackend &&
+        !developmentSession) {
+      return _DriverDispatchCriteriaForm(
+        version: s.account!['version'] as int,
+        specialties: strings(p['specialties']),
+        activityRegions: strings(p['regions']),
+        busy: busy,
+        onSave: (version, specialties, regions) async {
+          final saved = await command('drivers/dispatch-criteria', {
+            'expectedVersion': version,
+            'specialties': specialties,
+            'activityRegions': regions,
+          }, () {});
+          if (!mounted || !saved) return;
+          if (page == 'settings' && id == 'work') back();
+          message('전문 분야와 활동 지역을 저장했습니다.');
+        },
+      );
+    }
     if(id=='notifications')return notificationSettings();
     if (id == 'business') {
       const labels = BusinessDocumentFields.labels;
