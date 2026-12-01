@@ -18,6 +18,36 @@ void main() {
       );
     }
   });
+  test('normalizes one company phone number without its extension', () {
+    for (final value in [
+      '0212345678',
+      '(02) 1234-5678',
+      '02 1234 5678',
+      '02‑1234–5678',
+      '02-1234-5678 (123)',
+      '02-1234-5678 내선 123',
+    ]) {
+      expect(
+        BusinessDocumentFields.parse('대표번호: $value').values,
+        {'companyPhone': '0212345678'},
+        reason: value,
+      );
+    }
+  });
+  test('skips a company phone field containing multiple numbers', () {
+    for (final value in [
+      '02-1234-5678 02-9876-5432',
+      '02-1234-5678 / 02-9876-5432',
+      '02-1234-5678 (0298765432)',
+      '0212345678 0298765432',
+    ]) {
+      expect(
+        BusinessDocumentFields.parse('대표번호: $value').values,
+        isEmpty,
+        reason: value,
+      );
+    }
+  });
   test('business document fields tolerate spaced labels and shared lines', () {
     final fields = BusinessDocumentFields.parse('''
 사업자등록증

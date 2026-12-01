@@ -109,6 +109,39 @@ void main() {
     expect(store.draft['companyAddressDetail'], '3층 301호');
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets('editing a selected address keeps the pair selected', (
+    tester,
+  ) async {
+    final store = AppStore(AppRole.driver);
+    final scanner = FakeBusinessScanner()
+      ..document = '등록번호: 123-45-67890\n사업장 주소: 부산시 오인식로 10, 3층 301호';
+    await businessStep(tester, store, scanner);
+    await tester.ensureVisible(find.text('사업자등록증 촬영'));
+    await tester.tap(find.text('사업자등록증 촬영'));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    final dialog = find.byType(AlertDialog);
+    final address = find.descendant(
+      of: dialog,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField && widget.decoration?.labelText == '사업장 주소',
+      ),
+    );
+    final apply = find.widgetWithText(FilledButton, '선택 항목 반영');
+    await tester.ensureVisible(address);
+    await tester.enterText(address, '');
+    await tester.pump();
+    expect(tester.widget<FilledButton>(apply).onPressed, isNull);
+
+    await tester.enterText(address, '부산시 테스트로 10');
+    await tester.pump();
+    await tap(tester, '선택 항목 반영');
+    expect(store.draft['businessNumber'], '1234567890');
+    expect(store.draft['companyAddress'], '부산시 테스트로 10');
+    expect(store.draft['companyAddressDetail'], '3층 301호');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets(
     'OCR appears at business step and preserves existing values until selected',
     (tester) async {

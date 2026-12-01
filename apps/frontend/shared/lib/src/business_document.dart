@@ -7,9 +7,23 @@ class BusinessDocumentFields {
   BusinessDocumentFields(this.values);
   final Map<String, String> values;
   static final _companyPhonePattern = RegExp(r'^[0-9]{9,20}$');
+  static final _formattedCompanyPhonePattern = RegExp(
+    r'^(?:\(\s*[0-9]{2,4}\s*\)|[0-9]{2,4})'
+    r'[\s.\-‐‑–]*[0-9]{3,4}[\s.\-‐‑–]*[0-9]{4}$',
+  );
+  static final _companyPhoneExtensionPattern = RegExp(
+    r'\s*(?:\(\s*(?:내선\s*[:：]?\s*)?[0-9]{1,6}\s*\)|내선\s*[:：]?\s*[0-9]+)$',
+  );
 
   static bool validCompanyPhone(String value) =>
       _companyPhonePattern.hasMatch(value);
+
+  static String? _parseCompanyPhone(String value) {
+    final phone = value.replaceFirst(_companyPhoneExtensionPattern, '').trim();
+    if (validCompanyPhone(phone)) return phone;
+    if (!_formattedCompanyPhonePattern.hasMatch(phone)) return null;
+    return phone.replaceAll(RegExp(r'[^0-9]'), '');
+  }
 
   static const labels = {
     'businessNumber': '사업자등록번호',
@@ -92,8 +106,9 @@ class BusinessDocumentFields {
               '${month.toString().padLeft(2, '0')}'
               '${day.toString().padLeft(2, '0')}';
         } else if (field == 'companyPhone') {
-          value = value.replaceAll(RegExp(r'[\s().\-‐‑–]'), '');
-          if (!validCompanyPhone(value)) continue;
+          final phone = _parseCompanyPhone(value);
+          if (phone == null) continue;
+          value = phone;
         }
         if (field == 'businessNumber') {
           final number = RegExp(

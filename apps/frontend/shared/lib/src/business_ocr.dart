@@ -145,10 +145,9 @@ class _BusinessReviewDialogState extends State<_BusinessReviewDialog> {
                       padding: const EdgeInsets.only(bottom: 12),
                       child: TextField(
                         controller: inputs[key],
+                        // Recheck canApply without changing the selected pair.
                         onChanged: key == address && pairAddress
-                            ? (_) => setState(() {
-                                selected.removeAll(addressFields);
-                              })
+                            ? (_) => setState(() {})
                             : null,
                         inputFormatters: _registrationFormatters(key),
                         decoration: InputDecoration(
