@@ -22,17 +22,7 @@ extension _BusinessOcrScreens on _WorkflowShellState {
   Future<void> scanBusinessDocument({required bool camera}) =>
       platformTask(() async {
         await s.change(
-          () => s.draft.addAll(
-            values([
-              'businessNumber',
-              'company',
-              'owner',
-              'companyPhone',
-              'businessType',
-              'businessItem',
-              'companyAddress',
-            ]),
-          ),
+          () => s.draft.addAll(values(BusinessDocumentFields.labels.keys)),
         );
         final found = await businessScanner.scan(camera: camera);
         if (found == null || !mounted) return;
@@ -73,7 +63,9 @@ class _BusinessReviewDialog extends StatefulWidget {
 class _BusinessReviewDialogState extends State<_BusinessReviewDialog> {
   late final inputs = {
     for (final e in widget.found.entries)
-      e.key: TextEditingController(text: _registrationInitialValue(e.key, e.value)),
+      e.key: TextEditingController(
+        text: _registrationInitialValue(e.key, e.value),
+      ),
   };
   late final selected = {
     for (final key in inputs.keys)
