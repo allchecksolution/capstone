@@ -22,17 +22,7 @@ extension _BusinessOcrScreens on _WorkflowShellState {
   Future<void> scanBusinessDocument({required bool camera}) =>
       platformTask(() async {
         await s.change(
-          () => s.draft.addAll(
-            values([
-              'businessNumber',
-              'company',
-              'owner',
-              'companyPhone',
-              'businessType',
-              'businessItem',
-              'companyAddress',
-            ]),
-          ),
+          () => s.draft.addAll(values(BusinessDocumentFields.labels.keys)),
         );
         final found = await businessScanner.scan(camera: camera);
         if (found == null || !mounted) return;
@@ -44,7 +34,7 @@ extension _BusinessOcrScreens on _WorkflowShellState {
           context: context,
           builder: (_) => _BusinessReviewDialog(
             found: found.values,
-            existing: values(found.values.keys),
+            existing: values(BusinessDocumentFields.labels.keys),
           ),
         );
         if (accepted == null || accepted.isEmpty || !mounted) return;
@@ -71,14 +61,57 @@ class _BusinessReviewDialog extends StatefulWidget {
 }
 
 class _BusinessReviewDialogState extends State<_BusinessReviewDialog> {
+  static const address = 'companyAddress';
+  static const detail = 'companyAddressDetail';
+  static const addressFields = {address, detail};
+
+  String existing(String key) => (widget.existing[key] ?? '').toString().trim();
+
+  late final pairAddress =
+      widget.found.containsKey(detail) ||
+      (widget.found.containsKey(address) && existing(detail).isNotEmpty);
+
   late final inputs = {
     for (final e in widget.found.entries)
-      e.key: TextEditingController(text: _registrationInitialValue(e.key, e.value)),
+      e.key: TextEditingController(
+        text: _registrationInitialValue(e.key, e.value),
+      ),
+    if (pairAddress && !widget.found.containsKey(address))
+      address: TextEditingController(),
+    if (pairAddress && !widget.found.containsKey(detail))
+      detail: TextEditingController(),
   };
   late final selected = {
     for (final key in inputs.keys)
-      if ((widget.existing[key] ?? '').toString().isEmpty) key,
+      if ((!pairAddress || !addressFields.contains(key)) &&
+          existing(key).isEmpty)
+        key,
+    if (pairAddress &&
+        widget.found.containsKey(address) &&
+        existing(detail).isEmpty &&
+        (existing(address).isEmpty ||
+            existing(address) == widget.found[address]?.trim()))
+      ...addressFields,
   };
+
+  void toggle(String key, bool checked) {
+    final keys = pairAddress && addressFields.contains(key)
+        ? addressFields
+        : {key};
+    setState(() {
+      if (checked) {
+        selected.addAll(keys);
+      } else {
+        selected.removeAll(keys);
+      }
+    });
+  }
+
+  bool get canApply =>
+      selected.isNotEmpty &&
+      (!pairAddress ||
+          !selected.contains(address) ||
+          inputs[address]!.text.trim().isNotEmpty);
   @override
   void dispose() {
     for (final input in inputs.values) {
@@ -97,23 +130,25 @@ class _BusinessReviewDialogState extends State<_BusinessReviewDialog> {
           mainAxisSize: MainAxisSize.min,
           children: [
             const Text('기존 입력값이 있는 항목은 선택하지 않았습니다. 덮어쓰려면 해당 항목을 선택해 주세요.'),
+            if (pairAddress)
+              const Text('사업장 주소와 상세주소는 함께 반영됩니다. 상세주소를 비워 두면 기존 상세주소가 지워집니다.'),
             for (final key in inputs.keys)
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Checkbox(
                     value: selected.contains(key),
-                    onChanged: (yes) => setState(
-                      () => yes == true
-                          ? selected.add(key)
-                          : selected.remove(key),
-                    ),
+                    onChanged: (yes) => toggle(key, yes == true),
                   ),
                   Expanded(
                     child: Padding(
                       padding: const EdgeInsets.only(bottom: 12),
                       child: TextField(
                         controller: inputs[key],
+                        // Recheck canApply without changing the selected pair.
+                        onChanged: key == address && pairAddress
+                            ? (_) => setState(() {})
+                            : null,
                         inputFormatters: _registrationFormatters(key),
                         decoration: InputDecoration(
                           labelText: BusinessDocumentFields.labels[key],
@@ -135,11 +170,12 @@ class _BusinessReviewDialogState extends State<_BusinessReviewDialog> {
         child: const Text('취소'),
       ),
       FilledButton(
-        onPressed: selected.isEmpty
+        onPressed: !canApply
             ? null
             : () => Navigator.pop(context, {
                 for (final key in selected)
-                  if (inputs[key]!.text.trim().isNotEmpty)
+                  if (inputs[key]!.text.trim().isNotEmpty ||
+                      (pairAddress && key == detail))
                     key: inputs[key]!.text.trim(),
               }),
         child: const Text('선택 항목 반영'),

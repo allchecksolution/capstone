@@ -112,18 +112,25 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
   Future<void> _poll() async {
     if (_polling || _sending) return;
     final previous = _result;
-    final viewingHistory = _before != null;
+    final chat = widget.operation == 'chat/messages';
+    final roomVersion = _chatRoomVersion;
     _polling = true;
     try {
-      final fresh = viewingHistory ? await _syncChat() : await _load();
-      if (!viewingHistory &&
-          mounted &&
+      final fresh = chat ? await _syncChat() : await _load();
+      // Cache incoming messages while the reader is scrolled up.
+      if (mounted &&
           _active &&
-          identical(previous, _result) &&
-          !_sending) {
-        setState(() {
-          _result = Future.value(fresh);
-        });
+          !_sending &&
+          (chat
+              ? roomVersion == _chatRoomVersion && !_readingHistory
+              : identical(previous, _result))) {
+        if (chat) {
+          _showLatestChat(fresh);
+        } else {
+          setState(() {
+            _result = Future.value(fresh);
+          });
+        }
       }
     } catch (_) {
       /* Keep the last page and retry on the next tick. */
@@ -133,9 +140,12 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
   }
 
   final _message = TextEditingController();
+  final _chatScroll = ScrollController(keepScrollOffset: false);
+  final _olderMessages = <Json>[];
   late Future<Json> _result;
   int _page = 1;
-  String? _before;
+  String? _historyCursor;
+  bool _loadingHistory = false, _historyFailed = false, _readingHistory = false;
   bool _sending = false;
   String? _readMarker;
   Json? _latestChat;
@@ -155,6 +165,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
   @override
   void initState() {
     super.initState();
+    _chatScroll.addListener(_onChatScroll);
     _result = _load();
     WidgetsBinding.instance.addObserver(this);
     _clock = Timer.periodic(const Duration(seconds: 5), (_) => _tick());
@@ -176,10 +187,16 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
       _latestChat = null;
       _chatSync = null;
       _chatRoomVersion++;
+      _olderMessages.clear();
+      _historyCursor = null;
+      _loadingHistory = _historyFailed = _readingHistory = false;
       _page = 1;
       _sendError = '';
     }
-    _before = null;
+    if (_readingHistory) {
+      unawaited(_poll());
+      return;
+    }
     _result = _load();
   }
 
@@ -189,7 +206,66 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
     WidgetsBinding.instance.removeObserver(this);
     _disconnect();
     _message.dispose();
+    _chatScroll.dispose();
     super.dispose();
+  }
+
+  void _showLatestChat(Json page) {
+    setState(() {
+      _result = Future.value(page);
+    });
+    unawaited(_markRead(page));
+  }
+
+  void _onChatScroll() {
+    if (!_chatScroll.hasClients) return;
+    final position = _chatScroll.position;
+    if (!position.hasContentDimensions) return;
+    final wasReadingHistory = _readingHistory;
+    _readingHistory = position.extentBefore > 0;
+    if (wasReadingHistory && !_readingHistory && !_sending) {
+      if (_latestChat case final Json page) _showLatestChat(page);
+    }
+    if (position.extentAfter < 120 && !_historyFailed) {
+      unawaited(_loadOlderChat());
+    }
+  }
+
+  Future<void> _loadOlderChat() async {
+    final cursor = _historyCursor;
+    if (cursor == null || _loadingHistory) return;
+    final roomVersion = _chatRoomVersion;
+    setState(() {
+      _loadingHistory = true;
+      _historyFailed = false;
+    });
+    try {
+      final page = await widget.api.call('chat/messages', {
+        'threadId': widget.threadId,
+        'before': cursor,
+      });
+      if (!mounted || roomVersion != _chatRoomVersion) return;
+      final seen = {
+        for (final message in records(_latestChat?['items']))
+          message['messageId'],
+        for (final message in _olderMessages) message['messageId'],
+      };
+      final older = records(
+        page['items'],
+      ).where((message) => seen.add(message['messageId'])).toList();
+      final next = page['nextCursor'] as String?;
+      setState(() {
+        _olderMessages.addAll(older);
+        _historyCursor = older.isNotEmpty && next != cursor ? next : null;
+        _loadingHistory = false;
+      });
+    } catch (_) {
+      if (!mounted || roomVersion != _chatRoomVersion) return;
+      setState(() {
+        _loadingHistory = false;
+        _historyFailed = true;
+      });
+    }
   }
 
   Future<Json> _syncChat() {
@@ -211,7 +287,10 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
     final newest = existing.firstOrNull?['messageId'] as String?;
     if (newest == null) {
       final first = await api.call('chat/messages', {'threadId': threadId});
-      if (mounted && roomVersion == _chatRoomVersion) _latestChat = first;
+      if (mounted && roomVersion == _chatRoomVersion) {
+        _latestChat = first;
+        _historyCursor = first['nextCursor'] as String?;
+      }
       return first;
     }
 
@@ -248,23 +327,26 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
   }
 
   Future<Json> _load() async {
+    final operation = widget.operation;
+    if (operation == 'chat/messages') {
+      final roomVersion = _chatRoomVersion;
+      final result = await _syncChat();
+      if (mounted && roomVersion == _chatRoomVersion && !_readingHistory) {
+        unawaited(_markRead(result));
+      }
+      return result;
+    }
     final today = DateTime.now().toUtc().add(const Duration(hours: 9));
     String date(DateTime value) => value.toIso8601String().substring(0, 10);
-    final operation = widget.operation;
     final thread = widget.threadId;
-    final latest = _before == null;
-    final roomVersion = _chatRoomVersion;
-    final result = operation == 'chat/messages' && latest
-        ? await _syncChat()
-        : await widget.api.call(operation, {
-            'page': _page,
-            'threadId': thread,
-            if (_before != null) 'before': _before,
-            if (operation == 'dashboard/statistics') ...{
-              'from': date(today.subtract(const Duration(days: 29))),
-              'to': date(today),
-            },
-          });
+    final result = await widget.api.call(operation, {
+      'page': _page,
+      'threadId': thread,
+      if (operation == 'dashboard/statistics') ...{
+        'from': date(today.subtract(const Duration(days: 29))),
+        'to': date(today),
+      },
+    });
     if (operation == 'driver/offer' &&
         mounted &&
         widget.threadId == thread &&
@@ -273,13 +355,6 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
         _acknowledgeOffer(thread, received: result['receivedAt'] != null),
       );
     }
-    if (operation == 'chat/messages' &&
-        latest &&
-        mounted &&
-        widget.operation == operation &&
-        roomVersion == _chatRoomVersion &&
-        _before == null)
-      unawaited(_markRead(result));
     return result;
   }
 
@@ -328,7 +403,8 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
       }
       if (!mounted || roomVersion != _chatRoomVersion) return;
       _message.clear();
-      _draftKey = _draftText = _before = null;
+      _draftKey = _draftText = null;
+      if (_chatScroll.hasClients) _chatScroll.jumpTo(0);
       _reload();
     } catch (error) {
       if (mounted && roomVersion == _chatRoomVersion) {
@@ -443,6 +519,91 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
     }
   }
 
+  Widget _chatThread(Json data) {
+    final latest = records(data['items']);
+    final messageCount = latest.length + _olderMessages.length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: messageCount == 0
+              ? const Center(child: Text('대화 내역이 없습니다.'))
+              : NotificationListener<OverscrollNotification>(
+                  onNotification: (event) {
+                    if (event.overscroll > 0 && !_historyFailed) {
+                      unawaited(_loadOlderChat());
+                    }
+                    return false;
+                  },
+                  child: ListView.builder(
+                    controller: _chatScroll,
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    // Older pages extend the list above the current viewport.
+                    reverse: true,
+                    itemCount:
+                        messageCount +
+                        (_loadingHistory || _historyFailed ? 1 : 0),
+                    itemBuilder: (context, index) {
+                      if (index == messageCount) {
+                        return Center(
+                          child: _historyFailed
+                              ? TextButton(
+                                  onPressed: _loadOlderChat,
+                                  child: const Text('이전 메시지 다시 불러오기'),
+                                )
+                              : const Padding(
+                                  padding: EdgeInsets.all(8),
+                                  child: SizedBox.square(
+                                    dimension: 20,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      semanticsLabel: '이전 메시지를 불러오는 중',
+                                    ),
+                                  ),
+                                ),
+                        );
+                      }
+                      final row = index < latest.length
+                          ? latest[index]
+                          : _olderMessages[index - latest.length];
+                      return _ChatMessageBubble(
+                        body: text(row, 'body'),
+                        sentAt: text(row, 'sentAt'),
+                        outgoing:
+                            row['sender'] ==
+                            (widget.api is AdminRestBackend
+                                ? 'ADMIN'
+                                : 'DRIVER'),
+                      );
+                    },
+                  ),
+                ),
+        ),
+        if (data['readOnly'] == true)
+          const Text('읽기 전용 대화입니다.')
+        else
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _message,
+                  enabled: !_sending,
+                  maxLength: 2000,
+                  decoration: const InputDecoration(labelText: '메시지'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              FilledButton(
+                onPressed: _sending ? null : _send,
+                child: const Text('전송'),
+              ),
+            ],
+          ),
+        if (_sendError.isNotEmpty) Text(_sendError),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) => FutureBuilder<Json>(
     key: ValueKey('${widget.operation}/${widget.threadId}'),
@@ -462,6 +623,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
         );
       }
       final data = snapshot.data ?? {};
+      if (widget.operation == 'chat/messages') return _chatThread(data);
       if (widget.operation == 'driver/work') return _workDetail(data);
       if (widget.operation == 'dashboard/request') return _requestDetail(data);
       if (widget.operation == 'driver/offer')
@@ -538,18 +700,16 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
         );
       }
       final items = records(data['items']);
-      final messages = widget.operation == 'chat/messages';
       final rooms = widget.operation == 'chat/rooms';
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (!messages && !rooms)
+          if (!rooms)
             OutlinedButton(
               onPressed: _sending
                   ? null
                   : () => setState(() {
                       _page = 1;
-                      _before = null;
                       _result = _load();
                     }),
               child: const Text('새로고침'),
@@ -570,26 +730,6 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
                 )
             else
               const Text('조회 기간에 의뢰가 없습니다.'),
-          ] else if (messages) ...[
-            if (data['nextCursor'] case final String cursor)
-              TextButton(
-                onPressed: _sending
-                    ? null
-                    : () => setState(() {
-                        _before = cursor;
-                        _result = _load();
-                      }),
-                child: const Text('이전 대화'),
-              ),
-            if (items.isEmpty) const Text('조회 결과가 없습니다.'),
-            for (final row in items.reversed)
-              _ChatMessageBubble(
-                body: text(row, 'body'),
-                sentAt: text(row, 'sentAt'),
-                outgoing:
-                    row['sender'] ==
-                    (widget.api is AdminRestBackend ? 'ADMIN' : 'DRIVER'),
-              ),
           ] else ...[
             if (rooms) const Text('새 대화는 기사 관리에서 기사를 선택해 시작할 수 있습니다.'),
             if (items.isEmpty) const Text('조회 결과가 없습니다.'),
@@ -702,19 +842,6 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
                   ),
                 ],
               ),
-          ],
-          if (messages && data['readOnly'] == true) const Text('읽기 전용 대화입니다.'),
-          if (messages && data['readOnly'] != true) ...[
-            TextField(
-              controller: _message,
-              enabled: !_sending,
-              maxLength: 2000,
-              decoration: const InputDecoration(labelText: '메시지'),
-            ),
-            FilledButton(
-              onPressed: _sending ? null : _send,
-              child: const Text('전송'),
-            ),
           ],
           if (_sendError.isNotEmpty) Text(_sendError),
         ],

@@ -212,7 +212,12 @@ extension _ReceptionScreens on _WorkflowShellState {
             const JsonEncoder.withIndent('  ').convert(c['analysis']),
           ),
         if (c['status'] == '분석 실패')
-          notice('분석 처리에 실패했습니다. 수정이 가능해지면 접수 정보를 직접 입력해 주세요.', error: true),
+          notice(
+            editable
+                ? '분석 처리에 실패했습니다. 접수 정보를 직접 입력해 주세요.'
+                : '분석 처리에 실패했습니다.',
+            error: true,
+          ),
         if (!editable) small('현재 접수 상태에서는 검토 정보를 수정할 수 없습니다.'),
       ]),
       button('상세 새로고침', () => loadReceptions(), secondary: true),
