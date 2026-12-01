@@ -22,11 +22,13 @@ class RegistrationBackend implements FrontendBackend {
 
 class FakeBusinessScanner extends BusinessDocumentScanner {
   bool fail = false;
+  String? document;
   @override
   bool get supported => true;
   @override
   Future<BusinessDocumentFields?> scan({required bool camera}) async {
     if (fail) throw StateError('인식하지 못했습니다. 직접 입력해 주세요.');
+    if (document != null) return BusinessDocumentFields.parse(document!);
     return BusinessDocumentFields({
       'businessNumber': '123-45-67890',
       'company': '인식된 회사',
@@ -71,6 +73,42 @@ Future<void> businessStep(
 }
 
 void main() {
+  testWidgets('a different scanned address can only be applied as a pair', (
+    tester,
+  ) async {
+    final store = AppStore(AppRole.driver);
+    final scanner = FakeBusinessScanner()
+      ..document = '사업장 주소: 부산시 테스트로 10, 3층 301호';
+    await businessStep(tester, store, scanner);
+    await tester.enterText(
+      find.byKey(const ValueKey('register//companyAddress')),
+      '서울시 테스트로 20',
+    );
+    await tester.ensureVisible(find.text('사업자등록증 촬영'));
+    await tester.tap(find.text('사업자등록증 촬영'));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    final apply = find.widgetWithText(FilledButton, '선택 항목 반영');
+    final checkboxes = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(Checkbox),
+    );
+    expect(tester.widget<FilledButton>(apply).onPressed, isNull);
+    expect(tester.widgetList<Checkbox>(checkboxes).map((e) => e.value), [
+      false,
+      false,
+    ]);
+    await tester.tap(checkboxes.last);
+    await tester.pump();
+    expect(tester.widgetList<Checkbox>(checkboxes).map((e) => e.value), [
+      true,
+      true,
+    ]);
+    await tap(tester, '선택 항목 반영');
+    expect(store.draft['companyAddress'], '부산시 테스트로 10');
+    expect(store.draft['companyAddressDetail'], '3층 301호');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets(
     'OCR appears at business step and preserves existing values until selected',
     (tester) async {

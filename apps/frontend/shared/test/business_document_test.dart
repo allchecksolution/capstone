@@ -2,6 +2,22 @@ import 'package:allcheck_ui/allcheck_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('dates and phones use the same validation on the next line', () {
+    expect(
+      BusinessDocumentFields.parse(
+        '개업일자:\n2020년 1월 5일\n대표번호:\n02-1234-5678',
+      ).values,
+      {'openedOn': '20200105', 'companyPhone': '0212345678'},
+    );
+    for (final separator in [' ', '\n']) {
+      expect(
+        BusinessDocumentFields.parse(
+          '개업일자:${separator}2020년 2월 30일\n대표번호:${separator}1588-1234',
+        ).values,
+        isEmpty,
+      );
+    }
+  });
   test('business document fields tolerate spaced labels and shared lines', () {
     final fields = BusinessDocumentFields.parse('''
 사업자등록증

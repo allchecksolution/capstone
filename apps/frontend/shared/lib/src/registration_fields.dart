@@ -82,7 +82,7 @@ String? _registrationError(String key, String text) {
   return switch (key) {
     'phone' when !RegExp(r'^0[0-9]{8,14}$').hasMatch(text) =>
       '휴대폰 번호는 (-) 없이 숫자로 입력해 주세요.',
-    'companyPhone' when !RegExp(r'^[0-9]{9,20}$').hasMatch(text) =>
+    'companyPhone' when !BusinessDocumentFields.validCompanyPhone(text) =>
       '회사 대표번호는 (-) 없이 숫자 9~20자리로 입력해 주세요.',
     'businessNumber' when !RegExp(r'^[0-9]{10}$').hasMatch(text) =>
       '사업자등록번호는 숫자 10자리로 입력해 주세요.',

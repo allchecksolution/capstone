@@ -6,6 +6,11 @@ import 'package:image_picker/image_picker.dart';
 class BusinessDocumentFields {
   BusinessDocumentFields(this.values);
   final Map<String, String> values;
+  static final _companyPhonePattern = RegExp(r'^[0-9]{9,20}$');
+
+  static bool validCompanyPhone(String value) =>
+      _companyPhonePattern.hasMatch(value);
+
   static const labels = {
     'businessNumber': '사업자등록번호',
     'openedOn': '개업일자 (YYYYMMDD)',
@@ -62,10 +67,12 @@ class BusinessDocumentFields {
             .replaceFirst(RegExp(r'^[\s:：·.\-]+'), '')
             .trim();
         if (value.isEmpty &&
+            j == matches.length - 1 &&
             i + 1 < lines.length &&
             !labels.hasMatch(lines[i + 1])) {
           value = lines[i + 1].replaceFirst(RegExp(r'^[\s:：·.\-]+'), '').trim();
-        } else if (field == 'openedOn') {
+        }
+        if (field == 'openedOn') {
           final match = RegExp(
             r'^(\d{4})(?:\s*[년./-]\s*|\s+)(\d{1,2})(?:\s*[월./-]\s*|\s+)(\d{1,2})(?!\d)|^(\d{4})(\d{2})(\d{2})(?!\d)',
           ).firstMatch(value);
@@ -74,7 +81,10 @@ class BusinessDocumentFields {
           final month = int.parse((match[2] ?? match[5])!);
           final day = int.parse((match[3] ?? match[6])!);
           final date = DateTime.utc(year, month, day);
-          if (date.year != year || date.month != month || date.day != day) {
+          if (year == 0 ||
+              date.year != year ||
+              date.month != month ||
+              date.day != day) {
             continue;
           }
           value =
@@ -82,11 +92,8 @@ class BusinessDocumentFields {
               '${month.toString().padLeft(2, '0')}'
               '${day.toString().padLeft(2, '0')}';
         } else if (field == 'companyPhone') {
-          final phone = RegExp(
-            r'^(?:0\d{8,10}|\d{8})(?!\d)',
-          ).firstMatch(value.replaceAll(RegExp(r'[\s().\-‐‑–]'), ''));
-          if (phone == null) continue;
-          value = phone[0]!;
+          value = value.replaceAll(RegExp(r'[\s().\-‐‑–]'), '');
+          if (!validCompanyPhone(value)) continue;
         }
         if (field == 'businessNumber') {
           final number = RegExp(
