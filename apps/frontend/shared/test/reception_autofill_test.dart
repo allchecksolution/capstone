@@ -30,6 +30,8 @@ class _ReceptionServer {
         ? 'NOT_AVAILABLE'
         : stage == 1
         ? 'PROCESSING'
+        : stage == 3
+        ? 'FAILED'
         : 'SUCCEEDED',
     'callerPhoneMasked': '*******9999',
     'transcript': stage == 2 ? '서버의 STT 원문' : null,
@@ -115,6 +117,19 @@ Future<void> _open(WidgetTester tester, _ReceptionServer server) async {
 }
 
 void main() {
+  testWidgets('failed analysis invites manual review when editable', (
+    tester,
+  ) async {
+    final server = _ReceptionServer(hasPhone: false);
+    await _open(tester, server);
+    server.stage = 3;
+    await _tap(tester, '상세 새로고침');
+
+    expect(find.text('분석 처리에 실패했습니다. 접수 정보를 직접 입력해 주세요.'), findsOneWidget);
+    expect(tester.widget<TextFormField>(_field('address')).enabled, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final hasPhone in [true, false]) {
     testWidgets(
       'untouched inputs refresh from finalData after analysis (phone=$hasPhone)',

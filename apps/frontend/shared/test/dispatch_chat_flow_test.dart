@@ -1223,9 +1223,11 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('chat catches up while viewing older messages', (tester) async {
+  testWidgets('chat keeps position when loading older pages', (tester) async {
     final reads = <Object?>[];
     final afterCursors = <String>[];
+    final beforeCursors = <String>[];
+    final olderPage = Completer<http.Response>();
     var newMessages = false;
 
     ApiData message(int id, String body) => {
@@ -1262,32 +1264,48 @@ void main() {
             return jsonResponse(registration('ACTIVATED'));
           case '/api/v1/chat-rooms/101/messages':
             final query = request.url.queryParameters;
-            if (query['before'] == 'msg_2') {
-              return messages([message(1, '이전 대화 내용')]);
+            if (query['before'] case final String cursor) {
+              beforeCursors.add(cursor);
+              return switch (cursor) {
+                'msg_6' => olderPage.future,
+                'msg_3'
+                    when beforeCursors.where((id) => id == cursor).length ==
+                        1 =>
+                  http.Response('', 503),
+                'msg_3' => messages([
+                  message(2, '이전 메시지 2'),
+                  message(1, '첫 메시지'),
+                ]),
+                _ => throw StateError('Unexpected cursor $cursor'),
+              };
             }
             if (query['after'] case final String cursor) {
               afterCursors.add(cursor);
               if (!newMessages) return messages([]);
               return switch (cursor) {
-                'msg_2' => messages([message(3, '첫 누락 메시지')], next: 'msg_3'),
-                'msg_3' => messages([
-                  message(3, '첫 누락 메시지'),
+                'msg_20' => messages([message(21, '첫 누락 메시지')], next: 'msg_21'),
+                'msg_21' => messages([
+                  message(21, '첫 누락 메시지'),
                   {
-                    ...message(4, '최신 메시지'),
+                    ...message(22, '최신 메시지'),
                     'sender': 'ADMIN',
                     'sentAt': '2026-11-27T15:05:30Z',
                   },
                 ]),
-                'msg_4' => messages([]),
+                'msg_22' => messages([]),
                 _ => throw StateError('Unexpected cursor $cursor'),
               };
             }
-            return messages([message(2, '도착 예정입니다')], next: 'msg_2');
+            return messages([
+              message(20, '도착 예정입니다'),
+              for (var id = 19; id >= 6; id--) message(id, '메시지 $id'),
+            ], next: 'msg_6');
           case '/api/v1/chat-rooms/101/read':
-            expect(request.method, 'PUT');
-            reads.add(jsonDecode(request.body));
+            expectSync(request.method, 'PUT');
+            final read = jsonDecode(request.body) as ApiData;
+            reads.add(read);
             return jsonResponse({
-              'lastReadMessageId': 'msg_2',
+              'lastReadMessageId': read['lastReadMessageId'],
               'readAt': '2026-11-27T01:02:00Z',
             });
         }
@@ -1305,27 +1323,64 @@ void main() {
     expect(find.text('도착 예정입니다'), findsOneWidget);
     expect(find.text('기사 문의'), findsOneWidget);
     expect(find.text('새로고침'), findsNothing);
+    expect(find.text('이전 대화'), findsNothing);
     expect(reads, [
-      {'lastReadMessageId': 'msg_2'},
+      {'lastReadMessageId': 'msg_20'},
     ]);
-    await tapText(tester, '이전 대화');
-    expect(find.text('이전 대화 내용'), findsOneWidget);
+    expect(beforeCursors, isEmpty);
+
+    final list = find.byType(ListView);
+    final position = tester.widget<ListView>(list).controller!.position;
+    position.jumpTo(position.maxScrollExtent - 20);
+    await tester.pump();
+    expect(beforeCursors, ['msg_6']);
+    final anchor = find.text('메시지 7');
+    final visiblePosition = tester.getCenter(anchor);
+    olderPage.complete(
+      messages([
+        message(6, '메시지 6'),
+        for (var id = 5; id >= 3; id--) message(id, '이전 메시지 $id'),
+      ], next: 'msg_3'),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(anchor), visiblePosition);
+
+    await tester.drag(list, const Offset(0, 350));
+    await tester.pumpAndSettle();
+    expect(beforeCursors, ['msg_6', 'msg_3']);
+    expect(find.text('이전 메시지 3'), findsOneWidget);
+    expect(find.text('메시지 6'), findsOneWidget);
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    await tapText(tester, '이전 메시지 다시 불러오기');
+    expect(beforeCursors, ['msg_6', 'msg_3', 'msg_3']);
+    await tester.drag(list, const Offset(0, 250));
+    await tester.pumpAndSettle();
+    expect(find.text('첫 메시지'), findsOneWidget);
+    expect(find.text('메시지 6'), findsOneWidget);
+    expect(
+      tester.getCenter(find.text('첫 메시지')).dy,
+      lessThan(tester.getCenter(find.text('메시지 6')).dy),
+    );
+    expect(beforeCursors, ['msg_6', 'msg_3', 'msg_3']);
+
+    final old = find.text('첫 메시지');
+    final oldPosition = tester.getCenter(old);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     newMessages = true;
     afterCursors.clear();
 
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
-    expect(afterCursors, ['msg_2', 'msg_3']);
-    expect(find.text('이전 대화 내용'), findsOneWidget);
+    expect(afterCursors, ['msg_20', 'msg_21']);
+    expect(tester.getCenter(old), oldPosition);
     expect(find.text('최신 메시지'), findsNothing);
     expect(reads, [
-      {'lastReadMessageId': 'msg_2'},
+      {'lastReadMessageId': 'msg_20'},
     ]);
 
-    await tester.tap(find.byTooltip('새로고침'));
+    position.jumpTo(0);
     await tester.pumpAndSettle();
-    expect(afterCursors.last, 'msg_4');
     expect(find.text('최신 메시지'), findsOneWidget);
     expect(find.text('첫 누락 메시지'), findsOneWidget);
     expect(find.text('도착 예정입니다'), findsOneWidget);
@@ -1337,7 +1392,7 @@ void main() {
     expect(first.dx, lessThan(latest.dx));
     expect(find.text('00:05'), findsOneWidget);
     expect(find.textContaining('2026-11-27T'), findsNothing);
-    expect(reads.last, {'lastReadMessageId': 'msg_4'});
+    expect(reads.last, {'lastReadMessageId': 'msg_22'});
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
