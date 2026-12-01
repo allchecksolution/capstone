@@ -138,6 +138,16 @@ class WithdrawalPush implements AppPush {
   Future<void> dispose() async {}
 }
 
+class DispatchReceiptPush extends WithdrawalPush {
+  final arrivals = StreamController<AppAlert>.broadcast();
+
+  @override
+  Stream<AppAlert> get received => arrivals.stream;
+
+  @override
+  Future<void> dispose() => arrivals.close();
+}
+
 Future<void> tapText(WidgetTester tester, String text) async {
   FocusManager.instance.primaryFocus?.unfocus();
   await tester.pumpAndSettle();
@@ -448,6 +458,48 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );
+
+  testWidgets(
+    'background dispatch acknowledges receipt without opening the offer',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final push = DispatchReceiptPush();
+      final offerCalls = <String>[];
+      final api = DriverOnboardingBackend(
+        'https://api.example.com',
+        client: MockClient((request) async {
+          final path = request.url.path;
+          if (path.startsWith('/api/v1/dispatch-offers/')) {
+            offerCalls.add(path);
+            return http.Response('', 204);
+          }
+          return switch (path) {
+            '/api/v1/auth/sessions/kakao' => kakaoTokens(),
+            '/api/v1/drivers/me/registration' => jsonResponse(
+              registration('ACTIVATED'),
+            ),
+            '/api/v1/drivers/me/availability' => jsonResponse({
+              'availability': 'UNAVAILABLE',
+            }),
+            _ => jsonResponse({}),
+          };
+        }),
+      );
+      addTearDown(api.close);
+      await signInDriver(tester, api, push: push);
+      final alert = AppAlert.parse({
+        'eventType': 'DISPATCH_OFFER',
+        'offerId': 'offer_1',
+      }, fromBackground: true)!;
+      push.arrivals.add(alert);
+      push.arrivals.add(alert);
+      await tester.pumpAndSettle();
+      expect(offerCalls, ['/api/v1/dispatch-offers/offer_1/received']);
+      expect(find.text(alert.title), findsNothing);
+      expect(find.text('배차 요청 내역'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('admin request shows current work and previous dispatch rounds', (
     tester,

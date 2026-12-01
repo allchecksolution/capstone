@@ -42,8 +42,10 @@ class WorkflowPushReceiver : BroadcastReceiver() {
         var appVisible = false
         private const val ACTION = "kr.allcheck.flutter.OPEN_WORKFLOW"
         private val keys = listOf("eventType", "offerId", "requestId", "eventId", "receptionId")
+        fun hasEvent(intent: Intent): Boolean = intent.action == ACTION
+
         fun takeEvent(intent: Intent): Map<String, String>? {
-            if (intent.action != ACTION) return null
+            if (!hasEvent(intent)) return null
             intent.action = null
             return keys.mapNotNull { key -> intent.getStringExtra(key)?.let { key to it } }.toMap()
         }

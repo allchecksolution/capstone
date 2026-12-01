@@ -15,12 +15,14 @@ import android.widget.LinearLayout
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import kr.allcheck.flutter.push.WorkflowPushReceiver
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import java.io.File
 
 class MainActivity : FlutterActivity() {
+    private var platformChannel: MethodChannel? = null
     private var folderResult: MethodChannel.Result? = null
     private var exportResult: MethodChannel.Result? = null
     private var exportBytes: ByteArray? = null
@@ -29,21 +31,24 @@ class MainActivity : FlutterActivity() {
     private val preferences get() = getSharedPreferences("allcheck_flutter_folder", MODE_PRIVATE)
     override fun onResume() {
         super.onResume()
-        kr.allcheck.flutter.push.WorkflowPushReceiver.appVisible = true
+        WorkflowPushReceiver.appVisible = true
     }
     override fun onPause() {
-        kr.allcheck.flutter.push.WorkflowPushReceiver.appVisible = false
+        WorkflowPushReceiver.appVisible = false
         super.onPause()
     }
     override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
         setIntent(intent)
+        super.onNewIntent(intent)
+        if (WorkflowPushReceiver.hasEvent(intent)) platformChannel?.invokeMethod("workflowPushAvailable", null)
     }
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "allcheck/platform").setMethodCallHandler { call, result ->
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "allcheck/platform")
+        platformChannel = channel
+        channel.setMethodCallHandler { call, result ->
             when (call.method) {
-                "takePushEvent" -> result.success(kr.allcheck.flutter.push.WorkflowPushReceiver.takeEvent(intent))
+                "takePushEvent" -> result.success(WorkflowPushReceiver.takeEvent(intent))
                 "searchRegistrationAddress" -> {
                     val html = call.argument<String>("html")
                     if (html == null || addressSearch != null) {

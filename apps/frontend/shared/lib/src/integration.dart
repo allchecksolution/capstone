@@ -208,7 +208,11 @@ extension BackendScreens on _WorkflowShellState {
         refresh(() => pushStatus = _pushUnavailableMessage);
         return;
       }
-      refresh(()=>pushStatus=switch(status){'authorized'||'provisional'=>'알림 권한이 허용되었습니다.','denied'=>'알림 권한이 거부되었습니다. 기기 설정에서 허용해 주세요.',_=>'알림 권한을 확인할 수 없습니다.'});
+      refresh(() => pushStatus = switch (status) {
+        'authorized' || 'provisional' => '알림 권한이 허용되었습니다.',
+        'denied' || 'deniedPermanently' => '알림 권한이 거부되었습니다. 기기 설정에서 허용해 주세요.',
+        _ => '알림 권한을 확인할 수 없습니다.',
+      });
       final token=await push.token();if(token!=null)await registerDevice(token);
     }catch(_){message('알림 설정에 실패했습니다. 다시 시도해 주세요.');}
   }
@@ -285,6 +289,7 @@ extension BackendScreens on _WorkflowShellState {
     seenAlerts.add(alert.id);if(seenAlerts.length>200)seenAlerts.remove(seenAlerts.first);
     refresh((){if(!alerts.any((a)=>a.id==alert.id))alerts.insert(0,alert);});
     if(restWorkflow && alert.type=='driver_approval')unawaited(refreshState());
+    if (alert.fromBackground) return;
     final category=switch(alert.type){'analysis_completed'||'analysis_failed'||'dispatch_requested'=>0,'dispatch_updated'||'dispatch_cancelled'=>1,'work_updated'=>2,'chat_received'=>admin?2:3,_=>3};
     if((s.data['notifications'] as List)[category]!=true)return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(alert.title),action:SnackBarAction(label:'확인',onPressed:()=>openAlert(alert))));
