@@ -69,7 +69,13 @@ class AppStore extends ChangeNotifier {
     requireActive(); final j = job(id);
     if (j['assigned'] != true || j['status'] != '작업 완료') throw StateError('배정된 완료 작업만 제출할 수 있습니다.');
     if ((reports[id] as Json?)?['submitted'] != null) throw StateError('이미 제출된 보고서입니다.');
-    if (records(report['before']).isEmpty || records(report['after']).isEmpty || text(report,'content').trim().isEmpty || text(report,'diagnosis').trim().isEmpty || double.tryParse(text(report,'cost')) == null || double.parse(text(report,'cost')) < 0) throw StateError('사진·내용·진단·올바른 비용을 입력해 주세요.');
+    final beforeCount = records(report['before']).length;
+    final afterCount = records(report['after']).length;
+    if (beforeCount < _minimumBeforePhotos || beforeCount > _maximumReportPhotos ||
+        afterCount < _minimumAfterPhotos || afterCount > _maximumReportPhotos) {
+      throw StateError(_reportPhotoRequirements);
+    }
+    if (text(report,'content').trim().isEmpty || text(report,'diagnosis').trim().isEmpty || double.tryParse(text(report,'cost')) == null || double.parse(text(report,'cost')) < 0) throw StateError('내용·진단·올바른 비용을 입력해 주세요.');
     reports[id] = {...report,'submitted':nowIso()};
   }
   void withdraw() {

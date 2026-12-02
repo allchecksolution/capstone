@@ -29,7 +29,7 @@ class WorkReport(
     @field:Column(nullable = false, updatable = false) val submittedAt: Instant,
 ) {
     init {
-        validInput(beforePhotos.size in 3..5 && afterPhotos.size in 3..5)
+        validInput(beforePhotos.size in 2..5 && afterPhotos.size in 3..5)
         validInput((beforePhotos + afterPhotos).toSet().size == beforePhotos.size + afterPhotos.size)
     }
 

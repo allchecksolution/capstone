@@ -1,6 +1,11 @@
 part of '../allcheck_ui.dart';
 
-const _minimumArrivalPhotos = 2;
+const _minimumBeforePhotos = 2;
+const _minimumAfterPhotos = 3;
+const _maximumReportPhotos = 5;
+const _reportPhotoRequirements =
+    '작업 전 사진 $_minimumBeforePhotos~${_maximumReportPhotos}장과 '
+    '작업 후 사진 $_minimumAfterPhotos~${_maximumReportPhotos}장을 첨부해 주세요.';
 
 class _WorkReportPhoto {
   const _WorkReportPhoto(this.file, this.checksum, this.contentType);
@@ -131,9 +136,12 @@ class _WorkActionsState extends State<_WorkActions> {
       uniformTypeIdentifiers: ['public.jpeg', 'public.png'],
     );
     final selected = photos[phase]!;
-    final files = await _pickReportPhotos(type, limit: 5 - selected.length);
+    final files = await _pickReportPhotos(
+      type,
+      limit: _maximumReportPhotos - selected.length,
+    );
     if (!mounted || files.isEmpty) return;
-    if (files.length > 5) {
+    if (files.length > _maximumReportPhotos) {
       throw const ServiceFailure(400, '작업 전후 사진은 각각 최대 5장입니다.');
     }
     final additions = <String, _WorkReportPhoto>{};
@@ -152,7 +160,7 @@ class _WorkActionsState extends State<_WorkActions> {
       final key = '$phase/$checksum/${file.name}';
       additions[key] = _WorkReportPhoto(file, checksum, mime);
     }
-    if ({...selected.keys, ...additions.keys}.length > 5) {
+    if ({...selected.keys, ...additions.keys}.length > _maximumReportPhotos) {
       throw const ServiceFailure(400, '작업 전후 사진은 각각 최대 5장입니다.');
     }
     if (mounted) setState(() => selected.addAll(additions));
@@ -166,12 +174,15 @@ class _WorkActionsState extends State<_WorkActions> {
     if (workDescription.isEmpty ||
         diagnosisText.isEmpty ||
         amount == null ||
-        amount < 0 ||
-        photos.values.any((p) => p.length < 3)) {
+        amount < 0) {
       throw const ServiceFailure(
         400,
-        '내용·진단·원 단위 비용과 작업 전후 사진 각 3~5장을 입력해 주세요.',
+        '작업 내용, 진단 결과, 원 단위 비용을 입력해 주세요.',
       );
+    }
+    if (photos['BEFORE']!.length < _minimumBeforePhotos ||
+        photos['AFTER']!.length < _minimumAfterPhotos) {
+      throw const ServiceFailure(400, _reportPhotoRequirements);
     }
 
     final ids = {'BEFORE': <String>[], 'AFTER': <String>[]};
@@ -266,9 +277,11 @@ class _WorkActionsState extends State<_WorkActions> {
   Iterable<Widget> photoSelection(String phase) sync* {
     final selected = photos[phase]!;
     yield OutlinedButton(
-      onPressed: busy || selected.length == 5 ? null : () => addPhotos(phase),
+      onPressed: busy || selected.length == _maximumReportPhotos
+          ? null
+          : () => addPhotos(phase),
       child: Text(
-        '작업 ${phase == 'BEFORE' ? '전' : '후'} 사진 여러 장 선택 (${selected.length}/5)',
+        '작업 ${phase == 'BEFORE' ? '전' : '후'} 사진 여러 장 선택 (${selected.length}/$_maximumReportPhotos)',
       ),
     );
     for (final entry in selected.entries) {
@@ -288,7 +301,8 @@ class _WorkActionsState extends State<_WorkActions> {
     final status = widget.work['workStatus'];
     final canTransition = widget.work['canTransition'] == true;
     final arrived = status == 'ARRIVED' && canTransition;
-    final needsPhotos = arrived && photos['BEFORE']!.length < _minimumArrivalPhotos;
+    final needsPhotos =
+        arrived && photos['BEFORE']!.length < _minimumBeforePhotos;
     final plannedRevisit = records(
       widget.work['events'],
     ).lastOrNull?['plannedRevisitAt'];
@@ -303,7 +317,7 @@ class _WorkActionsState extends State<_WorkActions> {
       children: [
         if (arrived) ...[
           const Text(
-            '현장 사진을 ${_minimumArrivalPhotos}장 이상 첨부하면 작업을 시작할 수 있습니다. '
+            '현장 사진을 ${_minimumBeforePhotos}장 이상 첨부하면 작업을 시작할 수 있습니다. '
             '첨부한 사진은 보고서의 작업 전 사진에 포함됩니다.',
           ),
           ...photoSelection('BEFORE'),
@@ -317,7 +331,7 @@ class _WorkActionsState extends State<_WorkActions> {
           ),
         if (widget.work['canSubmitReport'] == true) ...[
           const Text(
-            '작업 전·후 사진을 각각 3~5장 선택해 주세요. 선택한 사진은 보고서 제출 시 한 번에 업로드됩니다.',
+            '$_reportPhotoRequirements 선택한 사진은 보고서 제출 시 한 번에 업로드됩니다.',
           ),
           for (final phase in photos.keys) ...photoSelection(phase),
           input(description, '작업 내용'),

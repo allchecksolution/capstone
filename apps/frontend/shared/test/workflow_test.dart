@@ -7,7 +7,27 @@ import 'package:allcheck_ui/allcheck_ui.dart';
 AppStore driver(){final s=AppStore(AppRole.driver);s.data['account']=<String,dynamic>{'status':'활성','profile':<String,dynamic>{'name':'기사'}};return s;}
 void main(){
   test('driver assignment order, cancellation and account gate',(){final s=driver(),id=s.addSampleRequest();s.respond(id,true);expect(()=>s.advance(id,'작업 완료'),throwsStateError);s.advance(id,'현장 도착');s.advance(id,'작업 중');s.cancelWork(id,'일정 충돌');expect(s.job(id)['assigned'],false);expect(()=>s.advance(id,'작업 완료'),throwsStateError);s.account!['status']='승인 대기';expect(()=>s.addSampleRequest(),throwsStateError);});
-  test('report needs complete assignment, photos and is idempotently restricted',(){final s=driver(),id=s.addSampleRequest();s.respond(id,true);s.advance(id,'현장 도착');s.advance(id,'작업 중');s.advance(id,'작업 완료');expect(()=>s.submitReport(id,<String,dynamic>{}),throwsStateError);final report=<String,dynamic>{'before':<Json>[<String,dynamic>{'base64':'AA=='}],'after':<Json>[<String,dynamic>{'base64':'AA=='}],'content':'내용','diagnosis':'진단','cost':'10000'};s.submitReport(id,report);expect(()=>s.submitReport(id,report),throwsStateError);expect(s.reports.length,1);});
+  test('report accepts two before photos and three after photos once', () {
+    final s = driver(), id = s.addSampleRequest();
+    s.respond(id, true);
+    s.advance(id, '현장 도착');
+    s.advance(id, '작업 중');
+    s.advance(id, '작업 완료');
+    final before = [for (var i = 0; i < 2; i++) <String, dynamic>{'name': 'before-$i'}];
+    final after = [for (var i = 0; i < 3; i++) <String, dynamic>{'name': 'after-$i'}];
+    final report = <String, dynamic>{
+      'before': before,
+      'after': after,
+      'content': '내용',
+      'diagnosis': '진단',
+      'cost': '10000',
+    };
+    expect(() => s.submitReport(id, {...report, 'before': before.take(1).toList()}), throwsStateError);
+    expect(() => s.submitReport(id, {...report, 'after': after.take(2).toList()}), throwsStateError);
+    s.submitReport(id, report);
+    expect(() => s.submitReport(id, report), throwsStateError);
+    expect(s.reports.length, 1);
+  });
   test('withdrawal blocked while assigned; message retry does not duplicate',(){final s=driver(),id=s.addSampleRequest();s.respond(id,true);expect(s.withdraw,throwsStateError);final m=s.sendMessage('','문의',fail:true,requestId:'one');s.sendMessage('','문의',fail:true,requestId:'one');s.retryMessage('',text(m,'id'));expect(s.messages.length,1);expect(()=>s.retryMessage('',text(m,'id')),throwsStateError);});
   test('failed storage write rolls state back',()async{final s=AppStore(AppRole.admin,save:(_)async=>throw StateError('disk full'));final before=jsonEncode(s.data);await expectLater(s.change(()=>s.seedAdmin()),throwsStateError);expect(jsonEncode(s.data),before);expect(s.saving,false);});
   test('manual AI failure review gates and deduplicates registration',(){final s=AppStore(AppRole.admin);s.seedAdmin();expect(()=>s.registerReception('example-failed'),throwsStateError);s.reviewReception('example-failed',<String,dynamic>{'customer':'고객','phone':'01000000000','address':'서울 강남구','type':'막힘','symptom':'배수 불량'});final id=s.registerReception('example-failed');expect(s.job(id)['status'],'배차 대기');expect(()=>s.registerReception('example-failed'),throwsStateError);});

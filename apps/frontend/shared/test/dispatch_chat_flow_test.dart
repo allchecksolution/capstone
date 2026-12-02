@@ -1278,10 +1278,11 @@ void main() {
       await tapText(tester, '서울 강남구 테스트로 1');
       picker.selection = [
         photo('wrong.jpg'),
-        for (var i = 1; i <= 3; i++) photo('before-$i.jpg'),
+        photo('before-1.jpg'),
+        photo('before-2.jpg'),
       ];
       await tapText(tester, '작업 전 사진 여러 장 선택 (0/5)');
-      expect(find.text('작업 전 사진 여러 장 선택 (4/5)'), findsOneWidget);
+      expect(find.text('작업 전 사진 여러 장 선택 (3/5)'), findsOneWidget);
       final remove = find.descendant(
         of: find.widgetWithText(ListTile, 'wrong.jpg'),
         matching: find.byTooltip('사진 제외'),
@@ -1290,10 +1291,10 @@ void main() {
       await tester.tap(remove);
       await tester.pumpAndSettle();
       expect(find.text('wrong.jpg'), findsNothing);
-      expect(find.text('작업 전 사진 여러 장 선택 (3/5)'), findsOneWidget);
-      picker.selection = [for (var i = 1; i <= 3; i++) photo('after-$i.jpg')];
+      expect(find.text('작업 전 사진 여러 장 선택 (2/5)'), findsOneWidget);
+      picker.selection = [photo('after-1.jpg'), photo('after-2.jpg')];
       await tapText(tester, '작업 후 사진 여러 장 선택 (0/5)');
-      expect(find.text('작업 후 사진 여러 장 선택 (3/5)'), findsOneWidget);
+      expect(find.text('작업 후 사진 여러 장 선택 (2/5)'), findsOneWidget);
       expect(picker.limits, [5, 5]);
       expect(reservations, isEmpty);
       expect(reports, isEmpty);
@@ -1301,7 +1302,7 @@ void main() {
       const submit = '보고서 제출 · 작업 완료 단계로 이동';
       await tapText(tester, submit);
       expect(
-        find.text('내용·진단·원 단위 비용과 작업 전후 사진 각 3~5장을 입력해 주세요.'),
+        find.text('작업 내용, 진단 결과, 원 단위 비용을 입력해 주세요.'),
         findsOneWidget,
       );
       expect(reservations, isEmpty);
@@ -1315,10 +1316,19 @@ void main() {
         await tester.enterText(field, entry.value);
       }
       await tapText(tester, submit);
+      expect(
+        find.text('작업 전 사진 2~5장과 작업 후 사진 3~5장을 첨부해 주세요.'),
+        findsOneWidget,
+      );
+      expect(reservations, isEmpty);
+      expect(reports, isEmpty);
+
+      picker.selection = [photo('after-3.jpg')];
+      await tapText(tester, '작업 후 사진 여러 장 선택 (2/5)');
+      await tapText(tester, submit);
       expect(uploaded, [
         'before-1',
         'before-2',
-        'before-3',
         'after-1',
         'after-2',
       ]);
@@ -1328,7 +1338,6 @@ void main() {
       expect(uploaded, [
         'before-1',
         'before-2',
-        'before-3',
         'after-1',
         'after-2',
         'after-3',
@@ -1342,7 +1351,7 @@ void main() {
           'workDescription': '테스트 작업',
           'diagnosis': '테스트 진단',
           'totalCost': 1000,
-          'beforePhotoIds': ['before-1', 'before-2', 'before-3'],
+          'beforePhotoIds': ['before-1', 'before-2'],
           'afterPhotoIds': ['after-1', 'after-2', 'after-3'],
         },
       ]);

@@ -57,7 +57,7 @@ extension DriverScreens on _WorkflowShellState {
         : null;
     final needsPhotos =
         arrivalDraft != null &&
-        records(arrivalDraft['before']).length < _minimumArrivalPhotos;
+        records(arrivalDraft['before']).length < _minimumBeforePhotos;
     final stage = ['이동 중', '현장 도착', '작업 중', '작업 완료'].indexOf(status);
     final next = const {
       '이동 중': '현장 도착',
@@ -77,7 +77,7 @@ extension DriverScreens on _WorkflowShellState {
       Row(children: [heading('작업 진행 현황'), const Spacer(), small(status)]),
       LinearProgressIndicator(value: stage < 0 ? 0 : (stage + 1) / 4),
       if (arrivalDraft != null) ...[
-        small('현장 사진을 ${_minimumArrivalPhotos}장 이상 첨부하면 작업을 시작할 수 있습니다.'),
+        small('현장 사진을 ${_minimumBeforePhotos}장 이상 첨부하면 작업을 시작할 수 있습니다.'),
         photoSection('before', arrivalDraft),
       ],
       if (isAssigned && next != null) ...[

@@ -28,8 +28,10 @@ extension PlatformScreens on _WorkflowShellState {
   Widget photoSection(String key, Json report, {bool editable = true, VoidCallback? beforePick}) {
     report.putIfAbsent(key, () => <Json>[]);
     final photos = records(report[key]);
+    final phase = key == 'before' ? '작업 전' : '작업 후';
+    final minimum = key == 'before' ? _minimumBeforePhotos : _minimumAfterPhotos;
     return stack([
-      heading('${key == 'before' ? '작업 전' : '작업 후'} 사진 *'),
+      heading(editable ? '$phase 사진 ($minimum~${_maximumReportPhotos}장)' : '$phase 사진'),
       photoThumbnails(photos),
       if (editable) ...[
         Wrap(spacing: 8, children: [
@@ -39,8 +41,8 @@ extension PlatformScreens on _WorkflowShellState {
               child: Text('${i + 1}번 사진 삭제'),
             ),
         ]),
-        if (photos.length < 3)
-          button('사진 여러 장 선택 (${photos.length}/3)', () => platformTask(() async {
+        if (photos.length < _maximumReportPhotos)
+          button('사진 여러 장 선택 (${photos.length}/$_maximumReportPhotos)', () => platformTask(() async {
             beforePick?.call();
             const type = XTypeGroup(
               label: '사진',
@@ -48,8 +50,13 @@ extension PlatformScreens on _WorkflowShellState {
               mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
               uniformTypeIdentifiers: ['public.jpeg', 'public.png', 'org.webmproject.webp'],
             );
-            final files = await _pickReportPhotos(type, limit: 3 - photos.length);
-            if (files.length + photos.length > 3) throw StateError('항목당 사진은 3장까지 선택할 수 있습니다.');
+            final files = await _pickReportPhotos(
+              type,
+              limit: _maximumReportPhotos - photos.length,
+            );
+            if (files.length + photos.length > _maximumReportPhotos) {
+              throw StateError('사진은 항목당 ${_maximumReportPhotos}장까지 첨부할 수 있습니다.');
+            }
             final loaded = <Json>[];
             for (final file in files) {
               final bytes = await file.readAsBytes();

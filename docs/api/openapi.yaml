@@ -1017,7 +1017,7 @@ paths:
         - BR-07
       summary: 작업 보고서 최초 제출
       description: >-
-        의뢰의 현재 담당자가 IN_PROGRESS 작업의 최초 보고서를 제출한다. expectedVersion은 작업 버전이다. 사진 소유권·작업 연결·업로드 완료·BEFORE/AFTER 분류·전후 각각 3~5장 및 배열 간 중복을 검증하고 최초 보고서, 작업 WORK_DONE, 의뢰
+        의뢰의 현재 담당자가 IN_PROGRESS 작업의 최초 보고서를 제출한다. expectedVersion은 작업 버전이다. 사진 소유권·작업 연결·업로드 완료·BEFORE/AFTER 분류·작업 전 2~5장·작업 후 3~5장 및 배열 간 중복을 검증하고 최초 보고서, 작업 WORK_DONE, 의뢰
         COMPLETED를 함께 저장한다. 저장 실패 시 일부만 완료하지 않는다. 원본·전후 사진은 보존하며 비용은 단일 totalCost(KRW 정수)를 사용한다. 작업당 최초 보고서는 한 건이고 수정은 새 제출이나 추가
         완료 집계가 아니다. 완료된 작업은 신규 배차 점유에서 제외한다(BR-01·07).
       tags:
@@ -3159,7 +3159,7 @@ paths:
       operationId: createWorkPhotoUploadRequest
       summary: 작업 전·후 사진 업로드 URL 발급
       description: 현재 유효 담당 기사가 해당 작업의 사진을 예약한다. phase는 BEFORE/AFTER이며 S3에 직접 PUT한다. 작업 중 사진은 MVP에서 지원하지 않는다. 응답 photoFileId를 완료 확인
-        후 보고서의 해당 사진 ID 배열에 넣는다. 원본 사진 객체 덮어쓰기를 금지한다. 보고서 제출 시 전·후 사진은 각각 3~5장이 필요하다. JPEG(image/jpeg)·PNG(image/png)만 허용하고 파일당 최대 크기는 10MB(10,000,000바이트, 포함)다. 완료 확인 시 실제 형식·용량·체크섬과 선언 MIME 일치를 검증한다.
+        후 보고서의 해당 사진 ID 배열에 넣는다. 원본 사진 객체 덮어쓰기를 금지한다. 보고서 제출 시 작업 전 사진 2~5장과 작업 후 사진 3~5장이 필요하다. JPEG(image/jpeg)·PNG(image/png)만 허용하고 파일당 최대 크기는 10MB(10,000,000바이트, 포함)다. 완료 확인 시 실제 형식·용량·체크섬과 선언 MIME 일치를 검증한다.
       tags:
       - Files
       x-roles:
@@ -5405,7 +5405,7 @@ components:
           items:
             type: string
             minLength: 1
-          minItems: 3
+          minItems: 2
           maxItems: 5
           uniqueItems: true
         afterPhotoIds:
@@ -5447,7 +5447,7 @@ components:
           items:
             type: string
             minLength: 1
-          minItems: 3
+          minItems: 2
           maxItems: 5
           uniqueItems: true
         afterPhotoIds:
