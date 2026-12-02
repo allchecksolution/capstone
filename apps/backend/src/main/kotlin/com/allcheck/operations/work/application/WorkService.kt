@@ -17,6 +17,7 @@ import jakarta.persistence.EntityManager
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import java.math.BigDecimal
 import java.time.Instant
 
 @Service
@@ -80,9 +81,20 @@ class WorkService(private val works: WorkOrderRepository, private val cancellati
     }
     override fun statistics(driverId: Long, from: Instant, to: Instant): MonthlyFacts {
         fun count(column: String) = (em.createNativeQuery("select count(*) from work_orders where driver_id=:driver and $column>=:from and $column<:to", Long::class.java).setParameter("driver", driverId).setParameter("from", from).setParameter("to", to).singleResult as Number).toLong()
-        val rows = em.createNativeQuery("select r.intake->>'workType',count(*) from work_orders w join service_requests r on r.request_id=w.request_id where w.driver_id=:driver and w.completed_at>=:from and w.completed_at<:to group by r.intake->>'workType'", Array<Any>::class.java).setParameter("driver", driverId).setParameter("from", from).setParameter("to", to).resultList
+        val rows = em.createNativeQuery(
+            """
+            select r.intake->>'workType', count(*), coalesce(sum(cast(report.latest->>'totalCost' as numeric)), 0)
+            from work_orders w
+            join service_requests r on r.request_id = w.request_id
+            left join work_reports report on report.work_id = w.work_id
+            where w.driver_id = :driver and w.completed_at >= :from and w.completed_at < :to
+            group by r.intake->>'workType'
+            """.trimIndent(),
+            Array<Any>::class.java,
+        ).setParameter("driver", driverId).setParameter("from", from).setParameter("to", to).resultList
         val types = rows.associate { (it as Array<*>)[0].toString() to (it[1] as Number).toLong() }
-        return MonthlyFacts(count("assigned_at"), count("completed_at"), count("cancelled_at"), types)
+        val settlementTotalKrw = rows.sumOf { (it as Array<*>)[2] as BigDecimal }
+        return MonthlyFacts(count("assigned_at"), types.values.sum(), count("cancelled_at"), types, settlementTotalKrw)
     }
     private fun snapshots(list: List<WorkOrder>): List<WorkSnapshot> {
         val cancellationsByWork = if (list.isEmpty()) emptyMap() else cancellations.findAllByWorkIdIn(list.map { checkNotNull(it.workId) }).associateBy { it.workId }

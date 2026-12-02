@@ -1,5 +1,7 @@
 part of '../allcheck_ui.dart';
 
+const _minimumArrivalPhotos = 2;
+
 class _WorkReportPhoto {
   const _WorkReportPhoto(this.file, this.checksum, this.contentType);
 
@@ -8,15 +10,34 @@ class _WorkReportPhoto {
   final String contentType;
 }
 
+class _WorkPhotoDraft {
+  final photos = {
+    'BEFORE': <String, _WorkReportPhoto>{},
+    'AFTER': <String, _WorkReportPhoto>{},
+  };
+  final uploadedPhotoIds = <String, String>{};
+  final uploadKeys = <String, String>{};
+
+  void clear() {
+    for (final phase in photos.values) {
+      phase.clear();
+    }
+    uploadedPhotoIds.clear();
+    uploadKeys.clear();
+  }
+}
+
 class _WorkActions extends StatefulWidget {
   const _WorkActions({
     super.key,
     required this.api,
     required this.work,
+    required this.photoDraft,
     required this.onChanged,
   });
   final FrontendBackend api;
   final Json work;
+  final _WorkPhotoDraft photoDraft;
   final VoidCallback onChanged;
   @override
   State<_WorkActions> createState() => _WorkActionsState();
@@ -28,11 +49,7 @@ class _WorkActionsState extends State<_WorkActions> {
       description = TextEditingController(),
       diagnosis = TextEditingController(),
       cost = TextEditingController();
-  final photos = {
-    'BEFORE': <String, _WorkReportPhoto>{},
-    'AFTER': <String, _WorkReportPhoto>{},
-  };
-  final uploadedPhotoIds = <String, String>{};
+  Map<String, Map<String, _WorkReportPhoto>> get photos => widget.photoDraft.photos;
   final keys = <String, String>{};
   String cancellation = 'OTHER', error = '';
   String? reportProgress;
@@ -83,6 +100,7 @@ class _WorkActionsState extends State<_WorkActions> {
   Future<void> sendCommand(String op, Json values) async {
     final body = {'expectedVersion': widget.work['version'], ...values};
     final fingerprint = '$op/${jsonEncode(body)}';
+    final photoDraft = widget.photoDraft;
     try {
       await widget.api.call(op, {
         'workId': widget.work['workId'],
@@ -93,6 +111,7 @@ class _WorkActionsState extends State<_WorkActions> {
       if (mounted && e.status == 409) widget.onChanged();
       rethrow;
     }
+    if (op == 'work/cancel' || op == 'work/submit') photoDraft.clear();
     if (mounted) widget.onChanged();
   }
 
@@ -111,9 +130,9 @@ class _WorkActionsState extends State<_WorkActions> {
       mimeTypes: ['image/jpeg', 'image/png'],
       uniformTypeIdentifiers: ['public.jpeg', 'public.png'],
     );
-    final files = await openFiles(acceptedTypeGroups: const [type]);
-    if (!mounted || files.isEmpty) return;
     final selected = photos[phase]!;
+    final files = await _pickReportPhotos(type, limit: 5 - selected.length);
+    if (!mounted || files.isEmpty) return;
     if (files.length > 5) {
       throw const ServiceFailure(400, '작업 전후 사진은 각각 최대 5장입니다.');
     }
@@ -140,6 +159,7 @@ class _WorkActionsState extends State<_WorkActions> {
   });
 
   Future<void> submitReport() => run(() async {
+    final photoDraft = widget.photoDraft;
     final workDescription = description.text.trim();
     final diagnosisText = diagnosis.text.trim();
     final amount = int.tryParse(cost.text.trim());
@@ -158,9 +178,9 @@ class _WorkActionsState extends State<_WorkActions> {
     final total = photos['BEFORE']!.length + photos['AFTER']!.length;
     var processed = 0;
     for (final phase in photos.keys) {
-      for (final entry in photos[phase]!.entries) {
+      for (final entry in photos[phase]!.entries.toList()) {
         if (!mounted) return;
-        var id = uploadedPhotoIds[entry.key];
+        var id = photoDraft.uploadedPhotoIds[entry.key];
         if (id == null) {
           setState(() => reportProgress = '사진 업로드 중 (${processed + 1}/$total)');
           final photo = entry.value;
@@ -178,9 +198,9 @@ class _WorkActionsState extends State<_WorkActions> {
             'bytes': bytes,
             'contentType': photo.contentType,
             'filename': photo.file.name,
-            'requestId': keys.putIfAbsent(entry.key, uid),
+            'requestId': photoDraft.uploadKeys.putIfAbsent(entry.key, uid),
           });
-          id = uploadedPhotoIds[entry.key] = result['photoFileId'] as String;
+          id = photoDraft.uploadedPhotoIds[entry.key] = result['photoFileId'] as String;
         }
         ids[phase]!.add(id);
         processed++;
@@ -234,16 +254,41 @@ class _WorkActionsState extends State<_WorkActions> {
     TextEditingController controller,
     String label, {
     bool number = false,
+    ValueChanged<String>? onChanged,
   }) => TextField(
     controller: controller,
     enabled: !busy,
+    onChanged: onChanged,
     keyboardType: number ? TextInputType.number : TextInputType.text,
     decoration: InputDecoration(labelText: label),
   );
 
+  Iterable<Widget> photoSelection(String phase) sync* {
+    final selected = photos[phase]!;
+    yield OutlinedButton(
+      onPressed: busy || selected.length == 5 ? null : () => addPhotos(phase),
+      child: Text(
+        '작업 ${phase == 'BEFORE' ? '전' : '후'} 사진 여러 장 선택 (${selected.length}/5)',
+      ),
+    );
+    for (final entry in selected.entries) {
+      yield ListTile(
+        title: Text(entry.value.file.name),
+        trailing: IconButton(
+          icon: const Icon(Icons.close),
+          tooltip: '사진 제외',
+          onPressed: busy ? null : () => setState(() => selected.remove(entry.key)),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final revisitPending = widget.work['workStatus'] == 'REVISIT_REQUIRED';
+    final status = widget.work['workStatus'];
+    final canTransition = widget.work['canTransition'] == true;
+    final arrived = status == 'ARRIVED' && canTransition;
+    final needsPhotos = arrived && photos['BEFORE']!.length < _minimumArrivalPhotos;
     final plannedRevisit = records(
       widget.work['events'],
     ).lastOrNull?['plannedRevisitAt'];
@@ -251,47 +296,43 @@ class _WorkActionsState extends State<_WorkActions> {
       'NOT_STARTED': 'EN_ROUTE',
       'EN_ROUTE': 'ARRIVED',
       'ARRIVED': 'IN_PROGRESS',
-      'IN_PROGRESS': 'REVISIT_REQUIRED',
       'REVISIT_REQUIRED': 'EN_ROUTE',
-    }[widget.work['workStatus']];
+    }[status];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (widget.work['canTransition'] == true) ...[
-          if (next == 'REVISIT_REQUIRED') input(revisitReason, '재방문 사유'),
-          if (revisitPending) ...[
-            OutlinedButton(
-              onPressed: busy ? null : () => chooseRevisitTime(plannedRevisit),
-              child: Text(plannedRevisit == null ? '재방문 일정 등록' : '재방문 일정 변경'),
-            ),
-            if (plannedRevisit != null)
-              TextButton(
-                onPressed: busy
-                    ? null
-                    : () => command('work/revisit-plan', {
-                        'plannedRevisitAt': null,
-                      }),
-                child: const Text('재방문 일정 미정으로 변경'),
-              ),
+        if (arrived) ...[
+          const Text(
+            '현장 사진을 ${_minimumArrivalPhotos}장 이상 첨부하면 작업을 시작할 수 있습니다. '
+            '첨부한 사진은 보고서의 작업 전 사진에 포함됩니다.',
+          ),
+          ...photoSelection('BEFORE'),
+        ],
+        if (canTransition && next != null)
+          FilledButton(
+            onPressed: busy || needsPhotos
+                ? null
+                : () => command('work/transition', {'targetStatus': next}),
+            child: Text('${_ConnectedWorkflowState._workStatus(next)} 단계로 이동'),
+          ),
+        if (widget.work['canSubmitReport'] == true) ...[
+          const Text(
+            '작업 전·후 사진을 각각 3~5장 선택해 주세요. 선택한 사진은 보고서 제출 시 한 번에 업로드됩니다.',
+          ),
+          for (final phase in photos.keys) ...photoSelection(phase),
+          input(description, '작업 내용'),
+          input(diagnosis, '진단 결과'),
+          input(cost, '작업 비용(원)', number: true),
+          FilledButton(
+            onPressed: busy ? null : submitReport,
+            child: const Text('보고서 제출 · 작업 완료 단계로 이동'),
+          ),
+          if (reportProgress case final progress?) ...[
+            const LinearProgressIndicator(),
+            Text(progress),
           ],
-          if (next != null)
-            FilledButton(
-              onPressed: busy
-                  ? null
-                  : () {
-                      if (next == 'REVISIT_REQUIRED' &&
-                          revisitReason.text.trim().isEmpty) {
-                        setState(() => error = '재방문 사유를 입력해 주세요.');
-                        return;
-                      }
-                      command('work/transition', {
-                        'targetStatus': next,
-                        if (next == 'REVISIT_REQUIRED')
-                          'reason': revisitReason.text.trim(),
-                      });
-                    },
-              child: Text(_ConnectedWorkflowState._workStatus(next)),
-            ),
+        ],
+        if (canTransition)
           ExpansionTile(
             title: const Text('작업 취소'),
             children: [
@@ -329,39 +370,42 @@ class _WorkActionsState extends State<_WorkActions> {
               ),
             ],
           ),
-        ],
-        if (widget.work['canSubmitReport'] == true) ...[
-          const Text('선택한 사진은 보고서 제출 시 업로드됩니다.'),
-          for (final phase in photos.keys) ...[
-            OutlinedButton(
-              onPressed: busy ? null : () => addPhotos(phase),
-              child: Text(
-                '작업 ${phase == 'BEFORE' ? '전' : '후'} 사진 추가 (${photos[phase]!.length}/5)',
+        if (canTransition && status == 'IN_PROGRESS')
+          ExpansionTile(
+            title: const Text('재방문 필요 (선택)'),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              input(revisitReason, '재방문 사유', onChanged: (_) => setState(() {})),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: busy || revisitReason.text.trim().isEmpty
+                    ? null
+                    : () => run(() async {
+                        await sendCommand('work/transition', {
+                          'targetStatus': 'REVISIT_REQUIRED',
+                          'reason': revisitReason.text.trim(),
+                        });
+                        if (mounted) revisitReason.clear();
+                      }),
+                child: const Text('재방문 필요 단계로 이동'),
               ),
-            ),
-            for (final entry in photos[phase]!.entries)
-              ListTile(
-                title: Text(entry.value.file.name),
-                trailing: IconButton(
-                  icon: const Icon(Icons.close),
-                  tooltip: '사진 제외',
-                  onPressed: busy
-                      ? null
-                      : () => setState(() => photos[phase]!.remove(entry.key)),
-                ),
-              ),
-          ],
-          input(description, '작업 내용'),
-          input(diagnosis, '진단 결과'),
-          input(cost, '작업 비용(원)', number: true),
-          FilledButton(
-            onPressed: busy ? null : submitReport,
-            child: const Text('보고서 제출 · 작업 완료'),
+            ],
           ),
-          if (reportProgress case final progress?) ...[
-            const LinearProgressIndicator(),
-            Text(progress),
-          ],
+        if (canTransition && status == 'REVISIT_REQUIRED') ...[
+          OutlinedButton(
+            onPressed: busy ? null : () => chooseRevisitTime(plannedRevisit),
+            child: Text(plannedRevisit == null ? '재방문 일정 등록' : '재방문 일정 변경'),
+          ),
+          if (plannedRevisit != null)
+            TextButton(
+              onPressed: busy
+                  ? null
+                  : () => command('work/revisit-plan', {
+                      'plannedRevisitAt': null,
+                    }),
+              child: const Text('재방문 일정 미정으로 변경'),
+            ),
         ],
         if (error.isNotEmpty) Text(error),
       ],

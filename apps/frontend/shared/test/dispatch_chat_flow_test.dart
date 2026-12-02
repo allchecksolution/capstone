@@ -2,13 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:allcheck_ui/allcheck_ui.dart';
-import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 http.Response jsonResponse(Object body, [int status = 200]) => http.Response(
@@ -103,15 +103,17 @@ class DeviceLogin implements DriverAuth {
   }
 }
 
-class WorkPhotoPicker extends FileSelectorPlatform {
+class WorkPhotoPicker extends ImagePickerPlatform {
   List<XFile> selection = [];
+  final limits = <int?>[];
 
   @override
-  Future<List<XFile>> openFiles({
-    List<XTypeGroup>? acceptedTypeGroups,
-    String? initialDirectory,
-    String? confirmButtonText,
-  }) async => selection;
+  Future<List<XFile>> getMultiImageWithOptions({
+    MultiImagePickerOptions options = const MultiImagePickerOptions(),
+  }) async {
+    limits.add(options.limit);
+    return selection;
+  }
 }
 
 class WithdrawalPush implements AppPush {
@@ -614,6 +616,7 @@ void main() {
         expect(events, fromDetail ? ['received', 'viewed'] : isEmpty);
         await tapText(tester, '수락');
         expect(find.text('010-1234-5678'), findsOneWidget);
+        expect(find.text('이동 중 단계로 이동'), findsOneWidget);
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );
@@ -1013,27 +1016,22 @@ void main() {
     expect(find.text('2026-11-28 10:00 ~ 12:00'), findsOneWidget);
     expect(find.text('방문 전 연락'), findsOneWidget);
     expect(find.byTooltip('연락처 복사'), findsOneWidget);
-    await tapText(tester, '이동 중');
+    await tapText(tester, '이동 중 단계로 이동');
     expect(paths, contains('/api/v1/works/wrk_1/transitions'));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('clearing a revisit plan sends the current work version', (
+  testWidgets('arrival requires two photos and carries them into the report', (
     tester,
   ) async {
-    final detail = {
-      ...work(),
-      'workStatus': 'REVISIT_REQUIRED',
-      'version': 5,
-      'events': [
-        {
-          'status': 'REVISIT_REQUIRED',
-          'reason': '부품이 필요함',
-          'plannedRevisitAt': '2026-12-01T01:00:00Z',
-        },
-      ],
-    };
-    var updates = 0;
+    final originalPicker = ImagePickerPlatform.instance;
+    final picker = WorkPhotoPicker();
+    ImagePickerPlatform.instance = picker;
+    addTearDown(() => ImagePickerPlatform.instance = originalPicker);
+    XFile photo(String name) =>
+        XFile.fromData(Uint8List.fromList([255, 216, 255]), path: name);
+    final detail = {...work(), 'workStatus': 'ARRIVED', 'version': 3};
+    var transitions = 0;
     final backend = DriverOnboardingBackend(
       'https://api.example.com',
       client: MockClient((request) async {
@@ -1045,19 +1043,21 @@ void main() {
           case '/api/v1/drivers/me/availability':
             return jsonResponse({'availability': 'UNAVAILABLE'});
           case '/api/v1/drivers/me/works':
-            return jsonResponse({
-              'items': [detail],
-            });
+            return jsonResponse({'items': [detail]});
           case '/api/v1/works/wrk_1':
             return jsonResponse(detail);
-          case '/api/v1/works/wrk_1/revisit-plan':
-            updates++;
+          case '/api/v1/works/wrk_1/transitions':
+            transitions++;
             expect(jsonDecode(request.body), {
-              'expectedVersion': 5,
-              'plannedRevisitAt': null,
+              'expectedVersion': 3,
+              'targetStatus': 'IN_PROGRESS',
             });
-            expect(request.headers['Idempotency-Key'], isNotEmpty);
-            return jsonResponse({'status': 'REVISIT_REQUIRED', 'version': 6});
+            detail.addAll({
+              'workStatus': 'IN_PROGRESS',
+              'version': 4,
+              'canSubmitReport': true,
+            });
+            return jsonResponse({'status': 'IN_PROGRESS', 'version': 4});
           default:
             throw StateError(request.url.path);
         }
@@ -1066,20 +1066,139 @@ void main() {
     addTearDown(backend.close);
     await signInDriver(tester, backend);
     await tapText(tester, '내 작업');
-    await tapText(tester, '서울 강남구 테스트로 1');
-    expect(find.text('부품이 필요함'), findsOneWidget);
-    await tapText(tester, '재방문 일정 미정으로 변경');
-    expect(updates, 1);
+    const address = '서울 강남구 테스트로 1';
+    await tapText(tester, address);
+    const buttonText = '작업 중 단계로 이동';
+    final button = find.widgetWithText(FilledButton, buttonText);
+    expect(tester.widget<FilledButton>(button).onPressed, isNull);
+
+    picker.selection = [photo('arrival-1.jpg')];
+    await tapText(tester, '작업 전 사진 여러 장 선택 (0/5)');
+    expect(tester.widget<FilledButton>(button).onPressed, isNull);
+
+    picker.selection = [photo('arrival-2.jpg')];
+    await tapText(tester, '작업 전 사진 여러 장 선택 (1/5)');
+    expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+    final remove = find.descendant(
+      of: find.widgetWithText(ListTile, 'arrival-2.jpg'),
+      matching: find.byTooltip('사진 제외'),
+    );
+    await tester.ensureVisible(remove);
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(button).onPressed, isNull);
+    expect(transitions, 0);
+
+    await tapText(tester, '작업 전 사진 여러 장 선택 (1/5)');
+    await tester.tap(find.descendant(
+      of: find.byType(AppBar),
+      matching: find.byIcon(Icons.chevron_left),
+    ));
+    await tester.pumpAndSettle();
+    await tapText(tester, address);
+    expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+    await tapText(tester, buttonText);
+
+    expect(transitions, 1);
+    expect(find.text('작업 전 사진 여러 장 선택 (2/5)'), findsOneWidget);
+    expect(find.text('arrival-1.jpg'), findsOneWidget);
+    expect(find.text('arrival-2.jpg'), findsOneWidget);
+    expect(find.text('작업 후 사진 여러 장 선택 (0/5)'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets(
+    'revisit must be opened and sends the entered reason and work version',
+    (tester) async {
+      final detail = {
+        ...work(),
+        'workStatus': 'IN_PROGRESS',
+        'version': 4,
+        'canSubmitReport': true,
+      };
+      var updates = 0;
+      final backend = DriverOnboardingBackend(
+        'https://api.example.com',
+        client: MockClient((request) async {
+          switch (request.url.path) {
+            case '/api/v1/auth/sessions/kakao':
+              return kakaoTokens();
+            case '/api/v1/drivers/me/registration':
+              return jsonResponse(registration('ACTIVATED'));
+            case '/api/v1/drivers/me/availability':
+              return jsonResponse({'availability': 'UNAVAILABLE'});
+            case '/api/v1/drivers/me/works':
+              return jsonResponse({
+                'items': [detail],
+              });
+            case '/api/v1/works/wrk_1':
+              return jsonResponse(detail);
+            case '/api/v1/works/wrk_1/transitions':
+              expect(jsonDecode(request.body), {
+                'expectedVersion': 4,
+                'targetStatus': 'REVISIT_REQUIRED',
+                'reason': '부품이 필요함',
+              });
+              detail.addAll({
+                'workStatus': 'REVISIT_REQUIRED',
+                'version': 5,
+                'canSubmitReport': false,
+                'events': [
+                  {
+                    'status': 'REVISIT_REQUIRED',
+                    'reason': '부품이 필요함',
+                    'plannedRevisitAt': '2026-12-01T01:00:00Z',
+                  },
+                ],
+              });
+              return jsonResponse({'status': 'REVISIT_REQUIRED', 'version': 5});
+            case '/api/v1/works/wrk_1/revisit-plan':
+              updates++;
+              expect(jsonDecode(request.body), {
+                'expectedVersion': 5,
+                'plannedRevisitAt': null,
+              });
+              expect(request.headers['Idempotency-Key'], isNotEmpty);
+              return jsonResponse({'status': 'REVISIT_REQUIRED', 'version': 6});
+            default:
+              throw StateError(request.url.path);
+          }
+        }),
+      );
+      addTearDown(backend.close);
+      await signInDriver(tester, backend);
+      await tapText(tester, '내 작업');
+      await tapText(tester, '서울 강남구 테스트로 1');
+      final revisit = find.text('재방문 필요 (선택)');
+      final report = find.text('보고서 제출 · 작업 완료 단계로 이동');
+      expect(
+        tester.getTopLeft(revisit).dy,
+        greaterThan(tester.getTopLeft(report).dy),
+      );
+      expect(find.text('재방문 사유'), findsNothing);
+      final transition = find.widgetWithText(OutlinedButton, '재방문 필요 단계로 이동');
+      expect(transition, findsNothing);
+      await tapText(tester, '재방문 필요 (선택)');
+      expect(tester.widget<OutlinedButton>(transition).onPressed, isNull);
+      final reason = find.widgetWithText(TextField, '재방문 사유');
+      await tester.ensureVisible(reason);
+      await tester.enterText(reason, '부품이 필요함');
+      await tapText(tester, '재방문 필요 단계로 이동');
+      expect(find.text('부품이 필요함'), findsOneWidget);
+      expect(find.text('이동 중 단계로 이동'), findsOneWidget);
+      await tapText(tester, '재방문 일정 미정으로 변경');
+      expect(updates, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'report submission uploads only retained photos and retries unfinished uploads',
     (tester) async {
-      final originalPicker = FileSelectorPlatform.instance;
+      final originalPicker = ImagePickerPlatform.instance;
       final picker = WorkPhotoPicker();
-      FileSelectorPlatform.instance = picker;
-      addTearDown(() => FileSelectorPlatform.instance = originalPicker);
+      ImagePickerPlatform.instance = picker;
+      addTearDown(() => ImagePickerPlatform.instance = originalPicker);
       XFile photo(String filename) =>
           XFile.fromData(Uint8List.fromList([255, 216, 255]), path: filename);
       final detail = {
@@ -1161,8 +1280,8 @@ void main() {
         photo('wrong.jpg'),
         for (var i = 1; i <= 3; i++) photo('before-$i.jpg'),
       ];
-      await tapText(tester, '작업 전 사진 추가 (0/5)');
-      expect(find.text('작업 전 사진 추가 (4/5)'), findsOneWidget);
+      await tapText(tester, '작업 전 사진 여러 장 선택 (0/5)');
+      expect(find.text('작업 전 사진 여러 장 선택 (4/5)'), findsOneWidget);
       final remove = find.descendant(
         of: find.widgetWithText(ListTile, 'wrong.jpg'),
         matching: find.byTooltip('사진 제외'),
@@ -1171,14 +1290,15 @@ void main() {
       await tester.tap(remove);
       await tester.pumpAndSettle();
       expect(find.text('wrong.jpg'), findsNothing);
-      expect(find.text('작업 전 사진 추가 (3/5)'), findsOneWidget);
+      expect(find.text('작업 전 사진 여러 장 선택 (3/5)'), findsOneWidget);
       picker.selection = [for (var i = 1; i <= 3; i++) photo('after-$i.jpg')];
-      await tapText(tester, '작업 후 사진 추가 (0/5)');
-      expect(find.text('작업 후 사진 추가 (3/5)'), findsOneWidget);
+      await tapText(tester, '작업 후 사진 여러 장 선택 (0/5)');
+      expect(find.text('작업 후 사진 여러 장 선택 (3/5)'), findsOneWidget);
+      expect(picker.limits, [5, 5]);
       expect(reservations, isEmpty);
       expect(reports, isEmpty);
 
-      const submit = '보고서 제출 · 작업 완료';
+      const submit = '보고서 제출 · 작업 완료 단계로 이동';
       await tapText(tester, submit);
       expect(
         find.text('내용·진단·원 단위 비용과 작업 전후 사진 각 3~5장을 입력해 주세요.'),
@@ -1203,7 +1323,7 @@ void main() {
         'after-2',
       ]);
       expect(reports, isEmpty);
-      expect(find.text('작업 후 사진 추가 (3/5)'), findsOneWidget);
+      expect(find.text('작업 후 사진 여러 장 선택 (3/5)'), findsOneWidget);
       await tapText(tester, submit);
       expect(uploaded, [
         'before-1',
@@ -1231,6 +1351,45 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('driver settlement total follows the selected month', (
+    tester,
+  ) async {
+    final months = <String>[];
+    final backend = DriverOnboardingBackend(
+      'https://api.example.com',
+      client: MockClient((request) async {
+        switch (request.url.path) {
+          case '/api/v1/auth/sessions/kakao':
+            return kakaoTokens();
+          case '/api/v1/drivers/me/registration':
+            return jsonResponse(registration('ACTIVATED'));
+          case '/api/v1/drivers/me/availability':
+            return jsonResponse({'availability': 'UNAVAILABLE'});
+          case '/api/v1/drivers/me/work-statistics':
+            months.add(request.url.queryParameters['month']!);
+            return jsonResponse({
+              'settlementTotalKrw': months.length == 1 ? '1250000' : '0',
+            });
+          default:
+            throw StateError(request.url.path);
+        }
+      }),
+    );
+    addTearDown(backend.close);
+    await signInDriver(tester, backend);
+    await tapText(tester, '나의 작업 통계');
+    expect(find.text('월별 정산금 합계'), findsOneWidget);
+    expect(find.text('1,250,000원'), findsOneWidget);
+    final current = DateTime.parse('${months.single}-01');
+    final previous = DateTime(current.year, current.month - 1);
+    await tester.tap(find.byTooltip('이전 달'));
+    await tester.pumpAndSettle();
+    expect(months.last, previous.toIso8601String().substring(0, 7));
+    expect(find.text('0원'), findsOneWidget);
+    expect(find.text('1,250,000원'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('admin navigation shows page titles and reloads the work list', (
     tester,

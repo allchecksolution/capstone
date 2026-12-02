@@ -1,4 +1,10 @@
 part of '../allcheck_ui.dart';
+
+String _formatWon(String amount) =>
+    '${amount.replaceAllMapped(RegExp(r'\B(?=(\d{3})+$)'), (_) => ',')}원';
+
+String _driverStatisticsMonth(DateTime time) =>
+    time.toUtc().add(const Duration(hours: 9)).toIso8601String().substring(0, 7);
 extension DriverScreens on _WorkflowShellState {
   static const specialties=['막힘','내벽 누수','외벽 누수','방수','보일러'];
   static const regions=['서울 강남구','서울 서초구','서울 송파구','서울 강동구','경기 성남시','경기 용인시'];
@@ -42,14 +48,165 @@ extension DriverScreens on _WorkflowShellState {
   Widget driverJobs()=>widget.backend is DriverOnboardingBackend&&!developmentSession?stack([link('배차 요청 내역','requests'),link('지난 작업','work-history'),_ConnectedWorkflow(api:api,operation:'driver/works',reload:connectedReload,onOpen:(workId)=>go('work',item:workId))]):stack([tabs(['진행 중','완료','취소'],jobFilter,(v)=>jobFilter=v),link('배차 요청 내역','requests'),for(final j in s.jobs.where((j)=>jobFilter=='완료'?j['status']=='작업 완료':jobFilter=='취소'?j['status']=='배차 취소':j['assigned']==true&&AppStore.workStates.contains(j['status'])))jobCard(j),if(s.jobs.isEmpty)empty('작업 내역이 없습니다.')]);
   Widget driverRequests()=>widget.backend is DriverOnboardingBackend&&!developmentSession?_ConnectedWorkflow(api:api,operation:'driver/offers',reload:connectedReload,onOpen:(offerId)=>go('server-offer',item:offerId),onWorkAssigned:(workId)=>go('work',item:workId)):stack([tabs(['대기','수락','거절'],requestFilter,(v)=>requestFilter=v),for(final j in s.jobs.where((j)=>requestFilter=='대기'?j['status']=='응답 대기':requestFilter=='거절'?j['status']=='거절':j['assigned']==true||j['status']=='배차 취소'))jobCard(j),if(s.jobs.isEmpty)empty('배차 요청이 없습니다.')]);
   Widget driverRequest(){final j=s.job(id);final expires=DateTime.tryParse(text(j,'expires'));final seconds=math.max(0,expires?.difference(DateTime.now()).inSeconds??0);return stack([Row(children:[pill('배차 요청'),const Spacer(),pill(seconds>0?'남은 시간 ${seconds~/60}:${(seconds%60).toString().padLeft(2,'0')}':'유효시간 만료')]),heading(text(j,'type')),box([kv('희망 방문 시간',j['visit']),kv('주소',j['area']),small('정확한 주소는 수락 후 확인됩니다.'),kv('증상',j['symptom'])]),if(seconds>0)button('수락',()async{final next=id;if(await command('dispatch/respond',{'id':next,'accept':true},()=>s.respond(next,true)))result('배차가 확정되었습니다!',target:'detail',item:next);}),button('거절',()async{if(await confirm('이 요청을 거절할까요?')&&await command('dispatch/respond',{'id':id,'accept':false},()=>s.respond(id,false)))result('배차 요청을 거절했습니다.');},secondary:true)]);}
-  Widget driverDetail(){final j=s.job(id);final isAssigned=j['assigned']==true;final stage=['이동 중','현장 도착','작업 중','작업 완료'].indexOf(text(j,'status'));final next={'이동 중':'현장 도착','현장 도착':'작업 중','작업 중':'작업 완료','재방문 필요':'이동 중'}[j['status']];return stack([pill(text(j,'type')),heading(text(j,'title')),box([kv('방문 주소',isAssigned?j['address']:j['area']),kv('희망 방문 시간',j['visit']),if(isAssigned)kv('고객 연락처',j['phone'])]),box([heading('고객 요청 내용'),small(text(j,'symptom'))]),Row(children:[heading('작업 진행 현황'),const Spacer(),small(text(j,'status'))]),LinearProgressIndicator(value:stage<0?0:(stage+1)/4),if(j['revisitReason']!=null)notice(text(j,'revisitReason')),if(isAssigned&&next!=null)...<Widget>[button(next=='작업 중'?'작업 시작':next=='이동 중'?'다시 방문 시작':next,()async{if(next=='작업 완료'&&!await confirm('작업을 완료 처리할까요?'))return;await command('work/advance',{'id':id,'status':next},()=>s.advance(id,next));}),if(j['status']=='작업 중')link('재방문 필요','revisit',item:id),link('관리자 문의','chat'),link('배차 취소','cancel',item:id)],if(isAssigned&&j['status']=='작업 완료')link('작업 보고서','report',item:id),if(j['status']=='배차 취소')notice('취소 접수 후 배정이 해제되었습니다.')]);}
-  Widget reasonForm(bool revisit)=>form([heading(revisit?'재방문 사유':'취소 사유'),notice(revisit?'추가 방문에 필요한 내용을 기록합니다.':'취소 접수 후 배정이 즉시 해제됩니다. 고객 의뢰 자체는 취소되지 않습니다.'),field('reason','사유',lines:true),button(revisit?'재방문 필요로 변경':'취소 요청 접수',()async{if(!(formKey.currentState?.validate()??false)||!await confirm('처리할까요?'))return;if(await command(revisit?'work/revisit':'dispatch/cancel',{'id':id,'reason':value('reason')},(){if(revisit){s.advance(id,'재방문 필요');s.job(id)['revisitReason']=value('reason');}else{s.cancelWork(id,value('reason'));}}))result(revisit?'재방문 필요로 변경했습니다.':'취소 요청이 접수되었습니다.',target:'jobs');})]);
-  Widget driverReport(){final j=s.job(id);if(j['assigned']!=true||j['status']!='작업 완료')return notice('배정된 완료 작업만 보고서를 제출할 수 있습니다.',error:true);if(draftReportId!=id){draftReportId=id;reportDraft=jsonDecode(jsonEncode(s.reports[id]??<String,dynamic>{'before':<Json>[],'after':<Json>[],'content':'','diagnosis':'','cost':''})) as Json;}final r=reportDraft!;
+  Widget driverDetail() {
+    final job = s.job(id);
+    final isAssigned = job['assigned'] == true;
+    final status = text(job, 'status');
+    final arrivalDraft = isAssigned && status == '현장 도착'
+        ? _driverReportDraft()
+        : null;
+    final needsPhotos =
+        arrivalDraft != null &&
+        records(arrivalDraft['before']).length < _minimumArrivalPhotos;
+    final stage = ['이동 중', '현장 도착', '작업 중', '작업 완료'].indexOf(status);
+    final next = const {
+      '이동 중': '현장 도착',
+      '현장 도착': '작업 중',
+      '작업 중': '작업 완료',
+      '재방문 필요': '이동 중',
+    }[status];
+    return stack([
+      pill(text(job, 'type')),
+      heading(text(job, 'title')),
+      box([
+        kv('방문 주소', isAssigned ? job['address'] : job['area']),
+        kv('희망 방문 시간', job['visit']),
+        if (isAssigned) kv('고객 연락처', job['phone']),
+      ]),
+      box([heading('고객 요청 내용'), small(text(job, 'symptom'))]),
+      Row(children: [heading('작업 진행 현황'), const Spacer(), small(status)]),
+      LinearProgressIndicator(value: stage < 0 ? 0 : (stage + 1) / 4),
+      if (arrivalDraft != null) ...[
+        small('현장 사진을 ${_minimumArrivalPhotos}장 이상 첨부하면 작업을 시작할 수 있습니다.'),
+        photoSection('before', arrivalDraft),
+      ],
+      if (isAssigned && next != null) ...[
+        button(
+          '$next 단계로 이동',
+          needsPhotos ? null : () async {
+            if (next == '작업 완료' && !await confirm('작업을 완료 처리할까요?')) return;
+            await command('work/advance', {
+              'id': id,
+              'status': next,
+            }, () => s.advance(id, next));
+          },
+        ),
+        link('관리자 문의', 'chat'),
+        link('배차 취소', 'cancel', item: id),
+      ],
+      if (isAssigned && status == '작업 완료')
+        link(
+          (s.reports[id] as Json?)?['submitted'] == null ? '보고서 제출 단계로 이동' : '작업 보고서',
+          'report',
+          item: id,
+        ),
+      if (status == '배차 취소') notice('취소 접수 후 배정이 해제되었습니다.'),
+      if (job['revisitReason'] != null) notice(text(job, 'revisitReason')),
+      if (isAssigned && status == '작업 중') link('재방문 필요 (선택)', 'revisit', item: id),
+    ]);
+  }
+  Widget reasonForm(bool revisit)=>form([heading(revisit?'재방문 사유':'취소 사유'),notice(revisit?'추가 방문에 필요한 내용을 기록합니다.':'취소 접수 후 배정이 즉시 해제됩니다. 고객 의뢰 자체는 취소되지 않습니다.'),field('reason','사유',lines:true),button(revisit?'재방문 필요 단계로 이동':'취소 요청 접수',()async{if(!(formKey.currentState?.validate()??false)||!await confirm('처리할까요?'))return;if(await command(revisit?'work/revisit':'dispatch/cancel',{'id':id,'reason':value('reason')},(){if(revisit){s.advance(id,'재방문 필요');s.job(id)['revisitReason']=value('reason');}else{s.cancelWork(id,value('reason'));}}))result(revisit?'재방문 필요로 변경했습니다.':'취소 요청이 접수되었습니다.',target:'jobs');})]);
+  Json _driverReportDraft() {
+    if (draftReportId != id || reportDraft == null) {
+      final saved = s.reports[id];
+      reportDraft = saved == null ? <String, dynamic>{} : jsonDecode(jsonEncode(saved)) as Json;
+      draftReportId = id;
+    }
+    return reportDraft!;
+  }
+
+  Widget _connectedDriverWork() => _ConnectedWorkflow(
+    key: ValueKey('work/$id'),
+    api: api,
+    operation: 'driver/work',
+    threadId: id,
+    reload: connectedReload,
+    workPhotoDraft: _workPhotoDrafts.putIfAbsent(id, _WorkPhotoDraft.new),
+    onOpen: (report) => go('server-report', item: report),
+  );
+
+  Widget driverReport(){final j=s.job(id);if(j['assigned']!=true||j['status']!='작업 완료')return notice('배정된 완료 작업만 보고서를 제출할 수 있습니다.',error:true);final r=_driverReportDraft();
     if(r['submitted']!=null)return stack([photoSection('before',r,editable:false),photoSection('after',r,editable:false),for(final key in ['content','diagnosis','cost'])kv({'content':'작업 내용','diagnosis':'진단 결과','cost':'작업 비용'}[key]!,r[key])]);
     void capture(){r.addAll(values(['content','diagnosis','cost']));}
     return form([heading('작업 완료 보고서'),photoSection('before',r,beforePick:capture),photoSection('after',r,beforePick:capture),field('content','작업 내용',initial:text(r,'content'),lines:true),field('diagnosis','진단 결과',initial:text(r,'diagnosis')),field('cost','작업 비용',initial:text(r,'cost'),number:true),button('임시 저장',()async{capture();if(await command('reports/draft',{'id':id,'report':r},()=>s.reports[id]=jsonDecode(jsonEncode(r)) as Json))message('임시 저장했습니다.');},secondary:true),button('제출',()async{if(!(formKey.currentState?.validate()??false))return;capture();final next=id;if(await command('reports/submit',{'id':next,'report':r},()=>s.submitReport(next,r))){reportDraft=null;draftReportId='';result('보고서 제출이 완료되었습니다.',target:'detail',item:next);}})]);
   }
-  Widget driverStatistics(){final list=s.jobs.where((j)=>text(j,j['completed']!=null?'completed':j['cancelAt']!=null?'cancelAt':'created').startsWith(month)).toList();final done=list.where((j)=>j['status']=='작업 완료').toList();final byType=<String,int>{};for(final j in done){byType[text(j,'type')]=(byType[text(j,'type')]??0)+1;}void shift(int delta){final d=DateTime.parse('$month-01');final next=DateTime(d.year,d.month+delta);refresh(()=>month='${next.year}-${next.month.toString().padLeft(2,'0')}');}return stack([Row(children:[IconButton(onPressed:()=>shift(-1),icon:const Icon(Icons.chevron_left)),Expanded(child:Center(child:heading(month))),IconButton(onPressed:()=>shift(1),icon:const Icon(Icons.chevron_right))]),if(widget.backend is DriverOnboardingBackend&&!developmentSession)_ConnectedWorkflow(api:api,operation:'driver/statistics',threadId:month,reload:connectedReload) else ...[box([heading('월별 작업 현황'),Wrap(spacing:24,children:[kv('배정','${list.where((j)=>j['assigned']==true||j['cancelAt']!=null).length}건'),kv('완료','${done.length}건'),kv('취소','${list.where((j)=>j['status']=='배차 취소').length}건')])]),box([heading('전문 분야별 완료 건수'),for(final item in byType.entries)kv(item.key,'${item.value}건 · ${done.isEmpty?0:(item.value/done.length*100).round()}%')]),heading('작업 내역'),for(final j in list)jobCard(j),if(list.isEmpty)empty('해당 월의 작업 내역이 없습니다.')]]);}
+  Widget driverStatistics() {
+    void shift(int delta) {
+      final date = DateTime.parse('$month-01');
+      final next = DateTime.utc(date.year, date.month + delta);
+      refresh(() => month = _driverStatisticsMonth(next));
+    }
+    return stack([
+      Row(children: [
+        IconButton(
+          onPressed: () => shift(-1),
+          icon: const Icon(Icons.chevron_left),
+          tooltip: '이전 달',
+        ),
+        Expanded(child: Center(child: heading(month))),
+        IconButton(
+          onPressed: () => shift(1),
+          icon: const Icon(Icons.chevron_right),
+          tooltip: '다음 달',
+        ),
+      ]),
+      if (widget.backend is DriverOnboardingBackend && !developmentSession)
+        _ConnectedWorkflow(
+          api: api,
+          operation: 'driver/statistics',
+          threadId: month,
+          reload: connectedReload,
+        )
+      else ..._localDriverStatistics(),
+    ]);
+  }
+
+  List<Widget> _localDriverStatistics() {
+    final list = s.jobs.where((job) {
+      final timestamp = job['completed'] ?? job['cancelAt'] ?? job['created'];
+      final date = DateTime.tryParse('$timestamp');
+      return date != null && _driverStatisticsMonth(date) == month;
+    }).toList();
+    final done = list.where((job) => job['status'] == '작업 완료').toList();
+    final byType = <String, int>{};
+    for (final job in done) {
+      byType.update(text(job, 'type'), (count) => count + 1, ifAbsent: () => 1);
+    }
+    var settlementTotal = BigInt.zero;
+    for (final job in s.jobs) {
+      if (job['status'] != '작업 완료') continue;
+      final report = s.reports[job['id']] as Json? ?? {};
+      final submitted = DateTime.tryParse(text(report, 'submitted'));
+      if (submitted == null || _driverStatisticsMonth(submitted) != month) continue;
+      final amount = text(report['current'] as Json? ?? report, 'cost');
+      final wholeWon = BigInt.tryParse(amount);
+      if (wholeWon != null) {
+        settlementTotal += wholeWon;
+      } else if (double.tryParse(amount) case final cost? when cost.isFinite) {
+        settlementTotal += BigInt.from(cost.roundToDouble());
+      }
+    }
+    final assigned = list.where((job) => job['assigned'] == true || job['cancelAt'] != null).length;
+    final cancelled = list.where((job) => job['status'] == '배차 취소').length;
+    return [
+      box([
+        heading('월별 작업 현황'),
+        Wrap(spacing: 24, children: [
+          kv('배정', '$assigned건'),
+          kv('완료', '${done.length}건'),
+          kv('취소', '$cancelled건'),
+        ]),
+        kv('월별 정산금 합계', _formatWon(settlementTotal.toString())),
+      ]),
+      box([
+        heading('전문 분야별 완료 건수'),
+        for (final item in byType.entries) kv(item.key, '${item.value}건 · ${(item.value / done.length * 100).round()}%'),
+      ]),
+      heading('작업 내역'),
+      for (final job in list) jobCard(job),
+      if (list.isEmpty) empty('해당 월의 작업 내역이 없습니다.'),
+    ];
+  }
   Widget driverMore()=>stack([box([heading(text(s.profile,'name','기사')),small(text(s.profile,'phone')),menu('내 정보 수정','settings',item:'profile'),menu('사업자 정보','settings',item:'business'),menu('전문 분야 및 활동 지역','settings',item:'work'),menu('보유 장비 관리','settings',item:'equipment'),menu('개인정보 · 정산 정보','settings',item:'bank'),menu('알림 설정','settings',item:'notifications'),menu('나의 작업 통계','stats'),menu('알림','notifications'),menu('회원 탈퇴','withdraw')]),button('로그아웃',logout,secondary:true)]);
   Widget withdrawPage() {
     final blocked =
@@ -180,5 +337,5 @@ extension DriverScreens on _WorkflowShellState {
     }
   }
 
-  Widget driverPage(){switch(page){case 'home':return driverHome();case 'jobs':return driverJobs();case 'server-offer':return _ConnectedWorkflow(api:api,operation:'driver/offer',threadId:id,reload:connectedReload,onWorkAssigned:(workId)=>go('work',item:workId));case 'work-history':return _ConnectedWorkflow(api:api,operation:'driver/history',reload:connectedReload,onOpen:(workId)=>go('work',item:workId));case 'server-report':return _ConnectedWorkflow(api:api,operation:'work/report-detail',threadId:id,reload:connectedReload);case 'work':return _ConnectedWorkflow(key:ValueKey('work/$id'),api:api,operation:'driver/work',threadId:id,reload:connectedReload,onOpen:(report)=>go('server-report',item:report));case 'requests':return driverRequests();case 'request':return driverRequest();case 'detail':return driverDetail();case 'cancel':return reasonForm(false);case 'revisit':return reasonForm(true);case 'report':return driverReport();case 'stats':return driverStatistics();case 'more':return driverMore();case 'settings':return genericSettings();case 'chat':return chatScreen();case 'withdraw':return withdrawPage();case 'notifications':return stack([for(final j in s.jobs)menu(text(j,'title'),j['status']=='응답 대기'?'request':'detail',item:text(j,'id'),subtitle:text(j,'status'))]);default:return driverHome();}}
+  Widget driverPage(){switch(page){case 'home':return driverHome();case 'jobs':return driverJobs();case 'server-offer':return _ConnectedWorkflow(api:api,operation:'driver/offer',threadId:id,reload:connectedReload,onWorkAssigned:(workId)=>go('work',item:workId));case 'work-history':return _ConnectedWorkflow(api:api,operation:'driver/history',reload:connectedReload,onOpen:(workId)=>go('work',item:workId));case 'server-report':return _ConnectedWorkflow(api:api,operation:'work/report-detail',threadId:id,reload:connectedReload);case 'work':return _connectedDriverWork();case 'requests':return driverRequests();case 'request':return driverRequest();case 'detail':return driverDetail();case 'cancel':return reasonForm(false);case 'revisit':return reasonForm(true);case 'report':return driverReport();case 'stats':return driverStatistics();case 'more':return driverMore();case 'settings':return genericSettings();case 'chat':return chatScreen();case 'withdraw':return withdrawPage();case 'notifications':return stack([for(final j in s.jobs)menu(text(j,'title'),j['status']=='응답 대기'?'request':'detail',item:text(j,'id'),subtitle:text(j,'status'))]);default:return driverHome();}}
 }

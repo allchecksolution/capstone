@@ -359,10 +359,13 @@ class OperationsIntegrationTest @Autowired constructor(
         // then
         assertThat(queries.statistics(driver, "2026-10").assignments).isEqualTo(1)
         assertThat(queries.statistics(driver, "2026-10").completed).isZero()
+        assertThat(queries.statistics(driver, "2026-10").settlementTotalKrw).isEqualTo("0")
         val november = queries.statistics(driver, "2026-11")
         assertThat(november.assignments).isZero()
         assertThat(november.completed).isEqualTo(1)
+        assertThat(november.settlementTotalKrw).isEqualTo("2000")
         assertThat(november.workTypes.single { it.workType == WorkType.BOILER }.ratio).isEqualTo(1.0)
+        assertThat(queries.statistics(OperationsActor(ActorRole.DRIVER, 20), "2026-11").settlementTotalKrw).isEqualTo("0")
         assertThat(queries.driverWorks(driver, "HISTORY", "2026-11", 1, 20).items).hasSize(1)
         assertThat(queries.driverWorks(driver, "HISTORY", "2026-10", 1, 20).items).isEmpty()
         val report = queries.report(driver, reportId)
