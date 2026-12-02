@@ -55,6 +55,7 @@ extension LocationScreens on _WorkflowShellState {
     }
     final message = switch (error) {
       TimeoutException() => _locationSignalUnavailable,
+      ServiceFailure(code: 'LOCATION_TIMESTAMP_IN_FUTURE', :final message) => message,
       ServiceFailure() => '위치를 서버로 전송하지 못했습니다. 연결 상태를 확인해 주세요.',
       StateError(:final message) => message,
       _ => '기기의 위치를 읽지 못했습니다. 위치 서비스를 확인해 주세요.',

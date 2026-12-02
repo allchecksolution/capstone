@@ -1665,6 +1665,7 @@ void main() {
     }
     var availability = 'UNAVAILABLE';
     final reported = <String>[];
+    var rejectTimestamp = false;
     final backend = DriverOnboardingBackend(
       'https://api.example.com',
       client: MockClient((request) async {
@@ -1681,6 +1682,9 @@ void main() {
           case '/api/v1/drivers/me/location':
             final measuredAt = jsonDecode(request.body)['measuredAt'] as String;
             reported.add(measuredAt);
+            if (rejectTimestamp) {
+              return jsonResponse({'code': 'LOCATION_TIMESTAMP_IN_FUTURE'}, 400);
+            }
             return jsonResponse({
               'locationUsability': 'VALID',
               'lastUpdatedAt': measuredAt,
@@ -1704,6 +1708,18 @@ void main() {
       find.text('갱신됨 · ${update.toLocal().toString().substring(11, 19)}'),
       findsOneWidget,
     );
+
+    final retry = now.subtract(const Duration(seconds: 5));
+    rejectTimestamp = true;
+    events!.success(position(retry));
+    await tester.pumpAndSettle();
+    final clockError = find.textContaining('기기의 날짜 및 시간 설정을 확인해 주세요.');
+    expect(clockError, findsOneWidget);
+
+    rejectTimestamp = false;
+    events!.success(position(retry));
+    await tester.pumpAndSettle();
+    expect(clockError, findsNothing);
 
     await tapText(tester, '휴식');
     expect(cancelled, isTrue);

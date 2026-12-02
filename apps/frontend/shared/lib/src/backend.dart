@@ -133,6 +133,7 @@ class HttpFrontendBackend implements FrontendBackend {
         try{final error=jsonDecode(utf8.decode(response.bodyBytes));if(error is Map){if(error['code'] is String)code=error['code'] as String;validationDetails=error['details'];}}catch(_){}
         final businessMessage=switch(code){
           'INVALID_INPUT_VALUE'=>operation=='drivers/register'?_registrationInputMessage(validationDetails):'입력한 정보의 형식과 길이를 확인해 주세요.',
+          'LOCATION_TIMESTAMP_IN_FUTURE'=>'위치 측정 시각이 서버보다 앞서 있습니다. 기기의 날짜 및 시간 설정을 확인해 주세요.',
           'INTERNAL_SERVER_ERROR'=>'서버 내부 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.',
           'KAKAO_AUTH_FAILED'=>'카카오 인증이 만료되었거나 사용할 수 없습니다. 카카오 로그인부터 다시 진행해 주세요.',
           'KAKAO_SERVICE_UNAVAILABLE'=>'서버에서 카카오 인증을 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.',

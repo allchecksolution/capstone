@@ -158,9 +158,14 @@ resolver checks that the authenticated authority matches the principal's user ty
 their account ID. Drivers use the driver ID resolved from their account ID through the active-driver API.
 Unsupported principals and accounts without current driver access return 403.
 
+`PUT /api/v1/drivers/me/location` accepts position and collection-issue timestamps up to two seconds ahead of
+server time. For accepted future reports, `lastUpdatedAt` is the server time used to evaluate location validity.
+Original report timestamps determine update order. A report more than two seconds ahead returns
+`400 LOCATION_TIMESTAMP_IN_FUTURE`.
+
 `OperationsDrivers` is a required dependency. The driver API applies account eligibility, standby status,
 specialty, and the configured location validity period. The operations adapter returns the candidate's WGS84
-coordinates, measurement time, and validity period. Search distinguishes a complete empty result from a
+coordinates, effective location time, and validity period. Search distinguishes a complete empty result from a
 lookup failure. Operations uses only the latest valid driver coordinates and the confirmed customer address
 coordinates for the PostGIS distance check. It also applies workload and same-request cancellation exclusions.
 `lockForAcceptance` is a short local module call joining the acceptance transaction. Its implementation must

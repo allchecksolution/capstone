@@ -14,6 +14,7 @@ enum class DriverErrorCode(
     NOT_REJECTED(HttpStatus.CONFLICT, "반려 상태에서만 재신청할 수 있습니다."),
     APPROVAL_PRECONDITION_FAILED(HttpStatus.CONFLICT, "승인 조건을 충족하지 않습니다."),
     DRIVER_NOT_ACTIVE(HttpStatus.FORBIDDEN, "활성 기사만 이용할 수 있습니다."),
+    LOCATION_TIMESTAMP_IN_FUTURE(HttpStatus.BAD_REQUEST, "기기의 날짜 및 시간 설정을 확인해 주세요."),
     VERSION_CONFLICT(HttpStatus.CONFLICT, "최신 버전과 상태를 다시 조회해 주세요."),
     IDEMPOTENCY_KEY_REUSED(HttpStatus.CONFLICT, "같은 멱등성 키에 다른 요청을 사용할 수 없습니다."),
     OPERATION_IN_PROGRESS(HttpStatus.CONFLICT, "같은 요청을 처리 중입니다."),
