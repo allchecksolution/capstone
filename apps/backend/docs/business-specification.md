@@ -321,7 +321,7 @@ Candidate selection and acceptance require `ACTIVATED`, `READY`, and no occupied
 | `STALE` | Configured validity period exceeded since the last update, or update time unavailable |
 | `VALID` | Location and last update time exist and are within the validity period |
 
-Calculate location usability at query or candidate-selection time. Use only `VALID` locations for distance-based candidate selection. Record location permission denial and collection errors as separate causes. Invalid location alone does not block existing work progress or report submission. Keep only the latest location report. A newer issue clears coordinates, an older or duplicate report leaves the current state intact, and a report dated in the future is rejected.
+Calculate location usability at query or candidate-selection time. Use only `VALID` locations for distance-based candidate selection. Record location permission denial and collection errors as separate causes. Invalid location alone does not block existing work progress or report submission. A newer issue clears coordinates. Compare original report timestamps so older and duplicate reports leave the current state and validity interval intact. Accept timestamps up to two seconds ahead of the server and use the server time for their location validity. Reject timestamps more than two seconds ahead.
 
 Use **5 minutes** as the initial, configurable location validity period. A location whose last update is exactly 5 minutes old is still valid; an older location is stale. Missing coordinates or an unavailable update timestamp must not qualify a driver for distance-based dispatch. Apply the same validity policy when revalidating candidate eligibility at offer acceptance.
 

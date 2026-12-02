@@ -637,6 +637,47 @@ class DriverRegistrationIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun `서버 시각에 가까운 위치는 저장 후 바로 배차에 쓰고 재전송은 갱신하지 않는다`() {
+        // given
+        val actor = driver()
+        val driverId = submit(actor, request()).driverId
+        decide(admin(), driverId, DriverApprovalRequest(1, ApprovalDecision.APPROVE))
+        markReady(actor)
+        jdbc.update("update driver_dispatch_states set location_reported_at = null where driver_id = ?", driverId)
+        fun report(at: Instant, longitude: Double) = sendLocation(
+            actor,
+            """{"latitude":37.5,"longitude":$longitude,"accuracyMeters":10,"measuredAt":"$at"}""",
+        )
+        report(Instant.now().minusSeconds(30), 127.3).andExpect(status().isOk)
+        val originalLongitude = jdbc.queryForObject("select longitude from driver_dispatch_states where driver_id = ?", Double::class.java, driverId)
+        assertThat(originalLongitude).isEqualTo(127.0)
+
+        // when
+        val reportedAt = Instant.ofEpochMilli(System.currentTimeMillis()).plusMillis(1_500)
+        val response = report(reportedAt, 127.01).andExpect(status().isOk)
+            .andExpect(jsonPath("$.locationUsability").value("VALID")).andReturn().response.contentAsString
+        val updatedAt = mapper.readTree(response)["lastUpdatedAt"].asString()
+
+        // then
+        assertThat(Instant.parse(updatedAt)).isBeforeOrEqualTo(Instant.now())
+        val storedReport = jdbc.queryForObject(
+            "select location_reported_at from driver_dispatch_states where driver_id = ?",
+            Timestamp::class.java,
+            driverId,
+        )
+        assertThat(storedReport?.toInstant()).isEqualTo(reportedAt)
+        report(reportedAt.minusMillis(1), 127.3).andExpect(status().isOk).andExpect(jsonPath("$.lastUpdatedAt").value(updatedAt))
+        report(reportedAt, 127.3).andExpect(status().isOk).andExpect(jsonPath("$.lastUpdatedAt").value(updatedAt))
+        report(Instant.now().plusSeconds(10), 127.3).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("LOCATION_TIMESTAMP_IN_FUTURE"))
+
+        val context = CandidateContext(com.allcheck.operations.WorkType.BLOCKAGE, SiteCoordinates(127.0, 37.5, "서울"), 10, Instant.now())
+        val candidate = operationsDrivers.candidates(context).single { it.driverId == driverId }
+        assertThat(candidate.longitude).isEqualTo(127.01)
+        assertThat(candidate.locationAt).isEqualTo(Instant.parse(updatedAt))
+    }
+
+    @Test
     fun `배차 검색과 수락은 활동 지역과 관계없이 기사 위치와 현장 좌표 사이의 거리를 검증한다`() {
         // given
         val admin = admin()
