@@ -359,10 +359,13 @@ class OperationsIntegrationTest @Autowired constructor(
         // then
         assertThat(queries.statistics(driver, "2026-10").assignments).isEqualTo(1)
         assertThat(queries.statistics(driver, "2026-10").completed).isZero()
+        assertThat(queries.statistics(driver, "2026-10").settlementTotalKrw).isEqualTo("0")
         val november = queries.statistics(driver, "2026-11")
         assertThat(november.assignments).isZero()
         assertThat(november.completed).isEqualTo(1)
+        assertThat(november.settlementTotalKrw).isEqualTo("2000")
         assertThat(november.workTypes.single { it.workType == WorkType.BOILER }.ratio).isEqualTo(1.0)
+        assertThat(queries.statistics(OperationsActor(ActorRole.DRIVER, 20), "2026-11").settlementTotalKrw).isEqualTo("0")
         assertThat(queries.driverWorks(driver, "HISTORY", "2026-11", 1, 20).items).hasSize(1)
         assertThat(queries.driverWorks(driver, "HISTORY", "2026-10", 1, 20).items).isEmpty()
         val report = queries.report(driver, reportId)
@@ -451,7 +454,8 @@ class OperationsIntegrationTest @Autowired constructor(
             .andExpect(status().isBadRequest)
         val api = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk)
             .andExpect(jsonPath("$.paths['/api/v1/works/{workId}/reports'].post.operationId").value("submitWorkReport"))
-            .andExpect(jsonPath("$.components.schemas.SubmitReportRequest.properties.beforePhotoIds.minItems").value(3))
+            .andExpect(jsonPath("$.components.schemas.SubmitReportRequest.properties.beforePhotoIds.minItems").value(2))
+            .andExpect(jsonPath("$.components.schemas.SubmitReportRequest.properties.afterPhotoIds.minItems").value(3))
             .andExpect(jsonPath("$.components.schemas.DashboardMetrics.properties.averageCostKrw.description").isNotEmpty)
             .andExpect(jsonPath("$.components.schemas.ChatRoomResponse.properties.readOnly.description").isNotEmpty)
             .andReturn().response.contentAsString
@@ -668,24 +672,28 @@ class OperationsIntegrationTest @Autowired constructor(
     }
 
     @Test
-    fun `보고서 HTTP 금액은 문자열이나 실수를 변환하지 않고 정수 원 단위만 받는다`() {
+    fun `보고서 HTTP 제출은 정수 원 단위와 작업 전후 사진 최소 장수를 검증한다`() {
         // given
         val request = registered()
         search(listOf(profile(10)))
         val work = accept(request, 10)
         val driver = OperationsActor(ActorRole.DRIVER, 10)
         progress(work, driver)
-        val before = uploaded(work, driver, PhotoPhase.BEFORE).joinToString(",") { "\"photo_$it\"" }
-        val after = uploaded(work, driver, PhotoPhase.AFTER).joinToString(",") { "\"photo_$it\"" }
-        fun submit(cost: String) = mvc.perform(
+        val before = uploaded(work, driver, PhotoPhase.BEFORE).take(2)
+        val after = uploaded(work, driver, PhotoPhase.AFTER)
+        fun List<Long>.photoJson() = joinToString(prefix = "[", postfix = "]") { "\"photo_$it\"" }
+
+        fun submit(cost: String = "1000", beforePhotos: List<Long> = before, afterPhotos: List<Long> = after) = mvc.perform(
             post("/api/v1/works/work_$work/reports").with(authenticated(10, UserType.DRIVER)).header("Idempotency-Key", key()).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"expectedVersion\":4,\"workDescription\":\"작업\",\"diagnosis\":\"진단\",\"totalCost\":$cost,\"beforePhotoIds\":[$before],\"afterPhotoIds\":[$after]}"),
+                .content("{\"expectedVersion\":4,\"workDescription\":\"작업\",\"diagnosis\":\"진단\",\"totalCost\":$cost,\"beforePhotoIds\":${beforePhotos.photoJson()},\"afterPhotoIds\":${afterPhotos.photoJson()}}"),
         )
         // when & then
         submit("1.5").andExpect(status().isBadRequest)
         submit("\"1000\"").andExpect(status().isBadRequest)
+        submit(beforePhotos = before.take(1)).andExpect(status().isBadRequest)
+        submit(afterPhotos = after.take(2)).andExpect(status().isBadRequest)
         assertThat(count("work_reports")).isZero()
-        submit("1000").andExpect(status().isCreated)
+        submit().andExpect(status().isCreated)
         assertThat(works.get(work).status).isEqualTo(WorkStatus.WORK_DONE)
     }
 

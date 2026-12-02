@@ -122,7 +122,7 @@ interface OperationsApi {
     fun works(@Parameter(hidden = true) @AuthenticationPrincipal principal: AuthPrincipal?, @RequestParam(defaultValue = "CURRENT") scope: String, @RequestParam(required = false) month: String?, @RequestParam(defaultValue = "1") @Min(1) @Max(1000000) page: Int, @RequestParam(defaultValue = "20") @Min(1) @Max(100) size: Int): ResponseEntity<OperationsPage<WorkResponse>>
 
     @GetMapping("/drivers/me/work-statistics")
-    @Operation(operationId = "getMyWorkStatistics", summary = "DRIVER: 월별 배정·완료·작업 취소와 다섯 유형 완료 분포")
+    @Operation(operationId = "getMyWorkStatistics", summary = "DRIVER: 월별 배정·완료·작업 취소, 정산금 합계와 다섯 유형 완료 분포")
     fun statistics(@Parameter(hidden = true) @AuthenticationPrincipal principal: AuthPrincipal?, @RequestParam month: String): ResponseEntity<MonthlyStatisticsResponse>
 
     @GetMapping("/works/{workId}")
@@ -144,7 +144,7 @@ interface OperationsApi {
 
     @PostMapping("/works/{workId}/reports", consumes = ["application/json"])
     @ResponseStatus(HttpStatus.CREATED)
-    @Operation(operationId = "submitWorkReport", summary = "DRIVER: 최종 보고서 최초 제출과 작업·의뢰 완료", description = "IN_PROGRESS 담당자만 가능. BEFORE와 AFTER 각 3~5장. 임시 저장 및 DURING 사진 필드 없음.")
+    @Operation(operationId = "submitWorkReport", summary = "DRIVER: 최종 보고서 최초 제출과 작업·의뢰 완료", description = "IN_PROGRESS 담당자만 가능. BEFORE 2~5장, AFTER 3~5장. 임시 저장 및 DURING 사진 필드 없음.")
     fun submit(@Parameter(hidden = true) @AuthenticationPrincipal principal: AuthPrincipal?, @PathVariable workId: String, @RequestHeader("Idempotency-Key") @NotBlank @Size(max = 200) key: String, @Valid @RequestBody body: SubmitReportRequest): ResponseEntity<OperationResponse>
 
     @GetMapping("/reports/{reportId}")

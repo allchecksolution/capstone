@@ -4,6 +4,7 @@ import com.allcheck.operations.CancellationFact
 import com.allcheck.operations.CancellationReason
 import com.allcheck.operations.WorkEvent
 import com.allcheck.operations.WorkStatus
+import java.math.BigDecimal
 import java.time.Instant
 
 interface WorkOperations {
@@ -25,4 +26,4 @@ interface WorkOperations {
 data class WorkSnapshot(val workId: Long, val requestId: Long, val roundId: Long, val offerId: Long, val driverId: Long, val previousWorkId: Long?, val status: WorkStatus, val version: Int, val assignedAt: Instant, val completedAt: Instant?, val cancelledAt: Instant?, val events: List<WorkEvent>, val cancellation: CancellationFact?) {
     fun unfinished() = status !in setOf(WorkStatus.WORK_DONE, WorkStatus.CANCELLED)
 }
-data class MonthlyFacts(val assignments: Long, val completed: Long, val cancelled: Long, val completedWorkTypes: Map<String, Long>)
+data class MonthlyFacts(val assignments: Long, val completed: Long, val cancelled: Long, val completedWorkTypes: Map<String, Long>, val settlementTotalKrw: BigDecimal)

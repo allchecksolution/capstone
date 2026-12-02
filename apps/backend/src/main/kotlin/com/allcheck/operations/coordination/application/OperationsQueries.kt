@@ -117,6 +117,7 @@ class OperationsQueries(private val requests: RequestOperations, private val dis
                 val count = facts.completedWorkTypes[type.name] ?: 0
                 WorkTypeDistribution(type, count, if (facts.completed == 0L) 0.0 else count.toDouble() / facts.completed)
             },
+            facts.settlementTotalKrw.toPlainString(),
         )
     }
     fun cancellations(actor: OperationsActor, page: Int, size: Int): OperationsPage<WorkResponse> {

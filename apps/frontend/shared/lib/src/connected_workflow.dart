@@ -9,6 +9,7 @@ class _ConnectedWorkflow extends StatefulWidget {
     this.onThread,
     this.onOpen,
     this.onWorkAssigned,
+    this.workPhotoDraft,
     this.reload = 0,
   });
 
@@ -20,6 +21,7 @@ class _ConnectedWorkflow extends StatefulWidget {
   /// Opens a row's detail page; currently a driver's work by `workId`.
   final void Function(String)? onOpen;
   final void Function(String)? onWorkAssigned;
+  final _WorkPhotoDraft? workPhotoDraft;
 
   /// Incremented by the shell's explicit refresh to reload the current query.
   final int reload;
@@ -661,6 +663,12 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
               'cancelled': '취소',
             }.entries)
               _row(e.value, text(data, e.key)),
+            _row(
+              '월별 정산금 합계',
+              data['settlementTotalKrw'] == null
+                  ? '—'
+                  : _formatWon(text(data, 'settlementTotalKrw')),
+            ),
             for (final type in records(data['workTypes']))
               _row(
                 _workTypes[type['workType']] ?? text(type, 'workType'),
@@ -1184,6 +1192,7 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
 
   Widget _workDetail(Json work) {
     final phone = work['contactPhone'] as String?;
+    final photoDraft = widget.workPhotoDraft;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1217,19 +1226,21 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
         _row('증상', text(work, 'symptoms')),
         _row('특이사항', text(work, 'notes')),
         _row('배정 시각', _dateTime(work['assignedAt'])),
-        ..._revisitInfo(work),
         if (work['reportId'] is String)
           OutlinedButton(
             onPressed: () => widget.onOpen?.call(text(work, 'reportId')),
             child: const Text('작업 보고서'),
           ),
-        if (work['canTransition'] == true || work['canSubmitReport'] == true)
+        if (photoDraft != null &&
+            (work['canTransition'] == true || work['canSubmitReport'] == true))
           _WorkActions(
             key: ValueKey(widget.threadId),
             work: work,
             api: widget.api,
+            photoDraft: photoDraft,
             onChanged: _reload,
           ),
+        ..._revisitInfo(work),
       ],
     );
   }

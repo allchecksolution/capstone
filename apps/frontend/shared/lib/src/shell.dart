@@ -22,6 +22,7 @@ class _WorkflowShellState extends State<WorkflowShell> with WidgetsBindingObserv
   bool signedIn=false,busy=false,expanded=false,readonly=false,folderConnected=false,developmentSession=false;
   Future<Json>? adminAccountRequest; int adminAccountPage=1; Json? editingAdministrator;
   String adminName='';Json? reportDraft;String draftReportId='';KakaoIdentity? kakaoIdentity;
+  final _workPhotoDrafts = <String, _WorkPhotoDraft>{};
   Json receptionPage = {};
   /// Bumped by the app bar refresh so server-backed list widgets refetch.
   int connectedReload = 0;
@@ -37,7 +38,7 @@ class _WorkflowShellState extends State<WorkflowShell> with WidgetsBindingObserv
   late final DriverAuth driverAuth=widget.driverAuth??KakaoDriverAuth();
   late final BusinessDocumentScanner businessScanner = widget.businessScanner ?? BusinessDocumentScanner();
   final formKey=GlobalKey<FormState>();final fields=<String,TextEditingController>{};final selections=<String,Set<String>>{};final history=<Json>[];Timer? clock;Timer? syncClock;
-  @override void initState(){super.initState();month=nowIso().substring(0,7);s.addListener(_changed);if(admin&&widget.backend is SpringFrontendBackend&&(widget.backend as SpringFrontendBackend).hasServiceSession){signedIn=true;page="receptions";WidgetsBinding.instance.addPostFrameCallback((_){if(mounted)unawaited(loadReceptions());});}WidgetsBinding.instance.addObserver(this);if(admin&&recordingQueue.supported){unawaited(pollRecordings());recordingClock=Timer.periodic(const Duration(seconds:10),(_){unawaited(pollRecordings());});}unawaited(initializePush());syncClock=Timer.periodic(const Duration(seconds:15),(_){if(WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed){unawaited(refreshState());}});clock=Timer.periodic(const Duration(seconds:1),(_){if(mounted&&page=='request')setState((){});});}
+  @override void initState(){super.initState();month=_driverStatisticsMonth(DateTime.now());s.addListener(_changed);if(admin&&widget.backend is SpringFrontendBackend&&(widget.backend as SpringFrontendBackend).hasServiceSession){signedIn=true;page="receptions";WidgetsBinding.instance.addPostFrameCallback((_){if(mounted)unawaited(loadReceptions());});}WidgetsBinding.instance.addObserver(this);if(admin&&recordingQueue.supported){unawaited(pollRecordings());recordingClock=Timer.periodic(const Duration(seconds:10),(_){unawaited(pollRecordings());});}unawaited(initializePush());syncClock=Timer.periodic(const Duration(seconds:15),(_){if(WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed){unawaited(refreshState());}});clock=Timer.periodic(const Duration(seconds:1),(_){if(mounted&&page=='request')setState((){});});}
   void refresh(void Function() change){if(mounted)setState(change);}
   void _changed(){if(mounted)setState((){});}
   @override void dispose(){clock?.cancel();syncClock?.cancel();recordingClock?.cancel();locationHeartbeat?.cancel();WidgetsBinding.instance.removeObserver(this);for(final sub in pushSubscriptions){unawaited(sub.cancel());}unawaited(appPush?.dispose());unawaited(locationSubscription?.cancel());s.removeListener(_changed);for(final c in fields.values){c.dispose();}super.dispose();}
@@ -45,7 +46,7 @@ class _WorkflowShellState extends State<WorkflowShell> with WidgetsBindingObserv
   String value(String key)=>controller(key).text.trim();
   Json values(Iterable<String> names)=>{for(final key in names)key:value(key)};
   Set<String> choiceValue(String key,[List<String> initial=const []])=>selections.putIfAbsent('$page/$id/$key',()=>initial.toSet());
-  void go(String next,{String item='',bool replace=false}){if(receptionOnlySession&&next=='home')next='receptions';if(!replace&&(page!=next||id!=item))history.add(<String,dynamic>{'page':page,'id':id});setState((){if(next=='login')signedIn=false;page=next;id=item;if(!['export','detail','report','report-edit','report-history','dispatch'].contains(next)){search='';statusFilter='';}});if(springReceptions&&signedIn&&['receptions','reception'].contains(next))unawaited(loadReceptions());}
+  void go(String next,{String item='',bool replace=false}){if(receptionOnlySession&&next=='home')next='receptions';if(!replace&&(page!=next||id!=item))history.add(<String,dynamic>{'page':page,'id':id});setState((){if(next=='login'){signedIn=false;_workPhotoDrafts.clear();reportDraft=null;draftReportId='';}page=next;id=item;if(!['export','detail','report','report-edit','report-history','dispatch'].contains(next)){search='';statusFilter='';}});if(springReceptions&&signedIn&&['receptions','reception'].contains(next))unawaited(loadReceptions());}
   void back(){if(history.isNotEmpty){final last=history.removeLast();setState((){page=text(last,'page','home');id=text(last,'id');});}else{go(signedIn?'home':'login',replace:true);}}
   void message(String text){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(text)));}
   Future<bool> act(void Function() update,{String operation=''})async{
@@ -84,7 +85,7 @@ class _WorkflowShellState extends State<WorkflowShell> with WidgetsBindingObserv
     ),
   );
   Widget stack(List<Widget> children)=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[for(var i=0;i<children.length;i++)...<Widget>[if(i>0)const SizedBox(height:12),children[i]]]);
-  Widget button(String text,VoidCallback fn,{bool secondary=false,bool danger=false})=>secondary?OutlinedButton(onPressed:busy?null:fn,child:Padding(padding:const EdgeInsets.symmetric(vertical:12),child:Text(text))):FilledButton(style:danger?FilledButton.styleFrom(backgroundColor:const Color(0xfff04c62)):null,onPressed:busy?null:fn,child:Text(text));
+  Widget button(String text,VoidCallback? fn,{bool secondary=false,bool danger=false})=>secondary?OutlinedButton(onPressed:busy?null:fn,child:Padding(padding:const EdgeInsets.symmetric(vertical:12),child:Text(text))):FilledButton(style:danger?FilledButton.styleFrom(backgroundColor:const Color(0xfff04c62)):null,onPressed:busy?null:fn,child:Text(text));
   Widget link(String title,String target,{String item=''})=>button(title,()=>go(target,item:item),secondary:true);
   Widget homeLink(String title, String target) => FilledButton(
     onPressed: busy ? null : () => go(target),
