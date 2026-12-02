@@ -59,15 +59,20 @@ class OperationsDomainTest {
     fun `보고서 사진 수와 중복을 검증하고 수정 후에도 원본과 완료 시각을 보존한다`() {
         // given
         val original = ReportContent("수리", "누수", 1000)
-        assertThrows<BusinessException> { WorkReport(1, 1, original, listOf(1, 2), listOf(3, 4, 5), now) }
-        assertThrows<BusinessException> { WorkReport(1, 1, original, listOf(1, 2, 3), listOf(3, 4, 5), now) }
-        val report = WorkReport(1, 1, original, listOf(1, 2, 3), listOf(4, 5, 6), now)
+        val beforePhotos = listOf(1L, 2L)
+        val afterPhotos = listOf(3L, 4L, 5L)
+        assertThrows<BusinessException> { WorkReport(1, 1, original, beforePhotos.take(1), afterPhotos, now) }
+        assertThrows<BusinessException> { WorkReport(1, 1, original, beforePhotos, afterPhotos.take(2), now) }
+        assertThrows<BusinessException> { WorkReport(1, 1, original, beforePhotos, listOf(2, 3, 4), now) }
+        val report = WorkReport(1, 1, original, beforePhotos, afterPhotos, now)
         val work = inProgress()
         work.complete(4, now)
         // when
         report.revise(1, ReportContent("수리 보완", "확정 진단", 2000))
         // then
         assertThat(report.original).isEqualTo(original)
+        assertThat(report.beforePhotoIds()).containsExactlyElementsOf(beforePhotos)
+        assertThat(report.afterPhotoIds()).containsExactlyElementsOf(afterPhotos)
         assertThat(report.submittedAt).isEqualTo(now)
         assertThat(work.completedAt).isEqualTo(now)
         assertThrows<BusinessException> { work.cancel(5, now.plusSeconds(1)) }
