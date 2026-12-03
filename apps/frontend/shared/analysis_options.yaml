@@ -4,3 +4,4 @@ analyzer:
     avoid_print: warning
   exclude:
     - build/**
+    - android/**
