@@ -129,9 +129,12 @@ class _BusinessReviewDialogState extends State<_BusinessReviewDialog> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('기존 입력값이 있는 항목은 선택하지 않았습니다. 덮어쓰려면 해당 항목을 선택해 주세요.'),
-            if (pairAddress)
-              const Text('사업장 주소와 상세주소는 함께 반영됩니다. 상세주소를 비워 두면 기존 상세주소가 지워집니다.'),
+            const _Notice('기존 입력값이 있는 항목은 선택하지 않았습니다. 덮어쓰려면 해당 항목을 선택해 주세요.'),
+            if (pairAddress) ...const [
+              SizedBox(height: _Space.sm),
+              _Notice('사업장 주소와 상세주소는 함께 반영됩니다. 상세주소를 비워 두면 기존 상세주소가 지워집니다.'),
+            ],
+            const SizedBox(height: _Space.lg),
             for (final key in inputs.keys)
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,

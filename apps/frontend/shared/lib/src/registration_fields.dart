@@ -179,54 +179,66 @@ extension _RegistrationFields on _WorkflowShellState {
       );
     }
 
+    final idField = field(
+      key,
+      '$label 아이디',
+      initial: local,
+      keyboard: TextInputType.emailAddress,
+      inputFormatters: [
+        FilteringTextInputFormatter.allow(
+          RegExp(r"[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~@-]"),
+        ),
+        TextInputFormatter.withFunction(
+          (previous, next) =>
+              '@'.allMatches(next.text).length > 1 ? previous : next,
+        ),
+      ],
+      onChanged: (input) {
+        final separator = input.indexOf('@');
+        if (separator < 0) return;
+        replace(localController, input.substring(0, separator));
+        replace(domainController, input.substring(separator + 1));
+      },
+    );
+    final domainField = field(
+      domainKey,
+      '$label 도메인',
+      initial: domain,
+      keyboard: TextInputType.emailAddress,
+      inputFormatters: [
+        FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9.-]')),
+      ],
+      extraValidator: (input) =>
+          _registrationError(key, '${value(key)}@$input'),
+    );
+    const mark = Padding(
+      padding: EdgeInsets.symmetric(horizontal: _Space.sm, vertical: _Space.lg),
+      child: Text('@'),
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: field(
-                key,
-                '$label 아이디',
-                initial: local,
-                keyboard: TextInputType.emailAddress,
-                inputFormatters: [
-                  FilteringTextInputFormatter.allow(
-                    RegExp(r"[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~@-]"),
-                  ),
-                  TextInputFormatter.withFunction(
-                    (previous, next) =>
-                        '@'.allMatches(next.text).length > 1 ? previous : next,
-                  ),
-                ],
-                onChanged: (input) {
-                  final separator = input.indexOf('@');
-                  if (separator < 0) return;
-                  replace(localController, input.substring(0, separator));
-                  replace(domainController, input.substring(separator + 1));
-                },
-              ),
-            ),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 16),
-              child: Text('@'),
-            ),
-            Expanded(
-              child: field(
-                domainKey,
-                '$label 도메인',
-                initial: domain,
-                keyboard: TextInputType.emailAddress,
-                inputFormatters: [
-                  FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9.-]')),
-                ],
-                extraValidator: (input) =>
-                    _registrationError(key, '${value(key)}@$input'),
-              ),
-            ),
-          ],
-        ),
+        // Side by side, both labels are cut off at large system text sizes.
+        if (_largeText(context)) ...[
+          idField,
+          const SizedBox(height: _Space.md),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              mark,
+              Expanded(child: domainField),
+            ],
+          ),
+        ] else
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: idField),
+              mark,
+              Expanded(child: domainField),
+            ],
+          ),
         ValueListenableBuilder<TextEditingValue>(
           valueListenable: domainController,
           builder: (context, domainValue, _) {
@@ -237,7 +249,8 @@ extension _RegistrationFields on _WorkflowShellState {
               return const SizedBox.shrink();
             }
             return Wrap(
-              spacing: 8,
+              spacing: _Space.sm,
+              runSpacing: _Space.sm,
               children: [
                 for (final domain in _emailDomains.where(
                   (domain) => domain.startsWith(prefix),

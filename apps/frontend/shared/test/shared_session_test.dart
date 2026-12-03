@@ -330,6 +330,9 @@ void main() {
           if (request.url.path == '/api/v1/receptions') return receptions();
           if (request.url.path.endsWith('/accounts/me'))
             return jsonResponse(adminUser);
+          if (request.url.path == '/api/v1/dispatch-cancellations') {
+            return jsonResponse({'items': [], 'hasNext': false});
+          }
           if (request.url.path == '/api/v1/drivers') {
             return jsonResponse({
               'items': [],
@@ -349,7 +352,18 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, '로그인'));
       await tester.pumpAndSettle();
       expect(find.widgetWithText(FilledButton, '관리자 계정 관리'), findsOneWidget);
-      await tester.tap(find.text('상담 접수 · STT / AI 분석'));
+      expect(find.text('Softphone 녹음 연결'), findsNothing);
+      await tester.tap(find.text('배차 취소 후속 처리'));
+      await tester.pumpAndSettle();
+      expect(find.text('조회 결과가 없습니다.'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.chevron_left));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('더보기'));
+      await tester.pumpAndSettle();
+      expect(find.text('Softphone 녹음 연결'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.chevron_left));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('통화 후 의뢰 생성하기'));
       await tester.pumpAndSettle();
       expect(find.text('rec_1'), findsOneWidget);
       expect(find.byType(NavigationBar), findsOneWidget);
