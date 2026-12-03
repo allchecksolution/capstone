@@ -68,43 +68,39 @@ class _DriverDispatchCriteriaFormState
   Widget build(BuildContext context) {
     final stale = widget.version != _version;
     final enabled = !widget.busy && !stale;
-    final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text('전문 분야', style: theme.textTheme.titleMedium),
-        _choices(DriverScreens.specialties, _specialties, enabled),
-        const SizedBox(height: 16),
-        Text('활동 지역', style: theme.textTheme.titleMedium),
-        _choices(_regionOptions, _regions, enabled),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _regionInput,
-          enabled: enabled,
-          decoration: const InputDecoration(labelText: '기타 활동 지역'),
-        ),
-        if (_validationError case final error?)
-          Text(error, style: TextStyle(color: theme.colorScheme.error)),
-        const SizedBox(height: 12),
-        if (stale) ...[
-          const Text('다른 곳에서 기사 정보가 변경되었습니다. 최신 값을 불러와 주세요.'),
-          OutlinedButton(
-            onPressed: widget.busy ? null : () => setState(_loadCurrent),
-            child: const Text('최신 정보 불러오기'),
+    return _gapped(gap: _Space.lg, [
+      _Panel(
+        title: '전문 분야',
+        children: [_choices(DriverScreens.specialties, _specialties, enabled)],
+      ),
+      _Panel(
+        title: '활동 지역',
+        gap: _Space.lg,
+        children: [
+          _choices(_regionOptions, _regions, enabled),
+          TextField(
+            controller: _regionInput,
+            enabled: enabled,
+            decoration: const InputDecoration(labelText: '기타 활동 지역'),
           ),
         ],
-        FilledButton(
-          onPressed: enabled ? _save : null,
-          child: const Text('저장'),
+      ),
+      if (_validationError case final error?) _Notice(error, error: true),
+      if (stale) ...[
+        const _Notice('다른 곳에서 기사 정보가 변경되었습니다. 최신 값을 불러와 주세요.', error: true),
+        OutlinedButton(
+          onPressed: widget.busy ? null : () => setState(_loadCurrent),
+          child: const Text('최신 정보 불러오기'),
         ),
       ],
-    );
+      FilledButton(onPressed: enabled ? _save : null, child: const Text('저장')),
+    ]);
   }
 
   Widget _choices(List<String> options, Set<String> selected, bool enabled) =>
       Wrap(
-        spacing: 8,
-        runSpacing: 6,
+        spacing: _Space.sm,
+        runSpacing: _Space.sm,
         children: [
           for (final option in options)
             FilterChip(

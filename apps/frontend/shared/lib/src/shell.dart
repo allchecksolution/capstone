@@ -65,60 +65,57 @@ class _WorkflowShellState extends State<WorkflowShell> with WidgetsBindingObserv
   }
   Future<bool> confirm(String title)async=>await showDialog<bool>(context:context,builder:(context)=>AlertDialog(title:Text(title),actions:[TextButton(onPressed:()=>Navigator.pop(context,false),child:const Text('취소')),FilledButton(onPressed:()=>Navigator.pop(context,true),child:const Text('확인'))]))??false;
   void result(String title,{String description='처리 결과를 확인해 주세요.',String target='home',String item=''}){outcomeTitle=title;outcomeText=description;outcomeTarget=target;outcomeId=item;go('result');}
-  Widget brandLogo()=>Center(child:Image.asset(admin?'assets/branding/admin_logo.png':'assets/branding/driver_logo.png',package:'allcheck_ui',width:220,height:220,fit:BoxFit.contain,semanticLabel:admin?'올체크 관리자앱 로고':'올체크 기사앱 로고'));
-  Widget heading(String title)=>Text(title,style:_headingTextStyle.copyWith(fontSize:18));
-  Widget small(String text)=>Text(text,style:const TextStyle(fontSize:13,color:Color(0xff54627a),height:1.5));
-  Widget notice(String text,{bool error=false})=>Container(width:double.infinity,padding:const EdgeInsets.all(14),decoration:BoxDecoration(color:error?const Color(0xfffdebf0):const Color(0xffe8f7fd),borderRadius:BorderRadius.circular(10)),child:Text(text,style:TextStyle(color:error?const Color(0xffbe324b):const Color(0xff258ea2),fontSize:13,height:1.5)));
-  Widget box(List<Widget> children) => Material(
-    color: Colors.white,
-    surfaceTintColor: Colors.transparent,
-    elevation: 1,
-    shadowColor: _outlineShadowColor,
-    shape: const RoundedRectangleBorder(
-      side: BorderSide(color: Color(0xffe5e9f0)),
-      borderRadius: BorderRadius.all(Radius.circular(16)),
-    ),
-    clipBehavior: Clip.antiAlias,
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: stack(children),
-    ),
-  );
-  Widget stack(List<Widget> children)=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[for(var i=0;i<children.length;i++)...<Widget>[if(i>0)const SizedBox(height:12),children[i]]]);
-  Widget button(String text,VoidCallback? fn,{bool secondary=false,bool danger=false})=>secondary?OutlinedButton(onPressed:busy?null:fn,child:Padding(padding:const EdgeInsets.symmetric(vertical:12),child:Text(text))):FilledButton(style:danger?FilledButton.styleFrom(backgroundColor:const Color(0xfff04c62)):null,onPressed:busy?null:fn,child:Text(text));
+  Widget brandLogo()=>Center(child:Container(width:208,height:208,clipBehavior:Clip.antiAlias,decoration:BoxDecoration(color:_Brand.surface,borderRadius:BorderRadius.circular(48),border:Border.all(color:_Brand.line)),child:Image.asset(admin?'assets/branding/admin_logo.png':'assets/branding/driver_logo.png',package:'allcheck_ui',fit:BoxFit.contain,semanticLabel:admin?'올체크 관리자앱 로고':'올체크 기사앱 로고')));
+  TextTheme get type=>Theme.of(context).textTheme;
+  Widget heading(String title)=>Text(title,style:type.titleMedium);
+  Widget centered(String text,TextStyle? style)=>Text(text,textAlign:TextAlign.center,style:style);
+  Widget greeting(String name)=>Text('$name님, 안녕하세요',style:type.headlineSmall!.copyWith(color:Colors.white));
+  Widget small(String text)=>Text(text,style:type.bodySmall);
+  Widget notice(String text,{bool error=false})=>_Notice(text,error:error);
+  Widget box(List<Widget> children) => _Panel(children: children);
+  Widget stack(List<Widget> children)=>_gapped(children);
+  Widget button(String text,VoidCallback? fn,{bool secondary=false,bool danger=false}){final label=Text(text,textAlign:TextAlign.center);return secondary?OutlinedButton(onPressed:busy?null:fn,child:label):FilledButton(style:danger?FilledButton.styleFrom(backgroundColor:_Brand.dangerSoft,foregroundColor:_Brand.danger):null,onPressed:busy?null:fn,child:label);}
   Widget link(String title,String target,{String item=''})=>button(title,()=>go(target,item:item),secondary:true);
-  Widget homeLink(String title, String target) => FilledButton(
+  /// Navigation drawn as full-width tiles: the main destination is filled.
+  Widget homeLink(String title, String target, [IconData icon = Icons.inbox_outlined]) => FilledButton(
     onPressed: busy ? null : () => go(target),
-    style: FilledButton.styleFrom(
-      minimumSize: const Size(0, 56),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-    ),
-    child: Row(
-      children: [
-        Expanded(child: Text(title, style: _headingTextStyle)),
-        const SizedBox(width: 12),
-        const Icon(Icons.arrow_forward_rounded, size: 20),
-      ],
-    ),
+    style: FilledButton.styleFrom(minimumSize: const Size(0, 68), padding: _tilePadding),
+    child: _TileLabel(icon, title),
   );
-  Widget kv(String label,Object? content)=>stack([small(label),Text(content?.toString().isNotEmpty==true?content.toString():'미등록')]);
+  Widget tile(String title, IconData icon, String target) => OutlinedButton(
+    onPressed: busy ? null : () => go(target),
+    style: OutlinedButton.styleFrom(minimumSize: const Size(0, 62), padding: _tilePadding),
+    child: _TileLabel(icon, title),
+  );
+  Widget actionTile(String title, IconData icon, VoidCallback onPressed) => FilledButton(
+    onPressed: busy ? null : onPressed,
+    style: FilledButton.styleFrom(
+      minimumSize: const Size(0, 62),
+      padding: _tilePadding,
+      backgroundColor: _Brand.surface,
+      foregroundColor: _Brand.navy,
+      side: const BorderSide(color: _Brand.lineStrong),
+    ),
+    child: _TileLabel(icon, title),
+  );
+  Widget kv(String label,Object? content)=>_InfoRow(label,content?.toString().isNotEmpty==true?content.toString():'미등록');
   Widget field(String key,String label,{String initial='',String helperText='',bool required=true,bool lines=false,bool number=false,bool email=false,bool readOnly=false,TextInputType? keyboard,List<TextInputFormatter>? inputFormatters,Widget? suffixIcon,ValueChanged<String>? onChanged,String? Function(String)? extraValidator})=>TextFormField(key:ValueKey('$page/$id/$key'),controller:controller(key,initial),obscureText:key=='password'||key=='currentPassword',readOnly:readOnly,maxLines:lines?4:1,keyboardType:keyboard??(number?TextInputType.number:email?TextInputType.emailAddress:TextInputType.text),inputFormatters:inputFormatters,onChanged:onChanged,decoration:InputDecoration(suffixIcon:suffixIcon,labelText:'$label${required?' *':''}',helperText:helperText.isEmpty?null:helperText,helperMaxLines:3),validator:(v){if(required&&(v??'').trim().isEmpty)return '필수 항목입니다.';if(number&&v?.isNotEmpty==true&&(double.tryParse(v!)==null||double.parse(v)<0))return '0 이상의 숫자를 입력해 주세요.';if(email&&v?.isNotEmpty==true&&!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(v!))return '이메일 형식을 확인해 주세요.';return extraValidator?.call((v??'').trim());});
   Widget dropdown(String key,String label,List<String> options,{String initial='',bool required=false}){final c=controller(key,initial);final selected=options.contains(c.text)?c.text:null;return DropdownButtonFormField<String>(initialValue:selected,isExpanded:true,decoration:InputDecoration(labelText:label),items:options.map((v)=>DropdownMenuItem(value:v,child:Text(v,overflow:TextOverflow.ellipsis))).toList(),onChanged:(v){c.text=v??'';setState((){});},validator:required?((v)=>v==null||v.isEmpty?'선택해 주세요.':null):null);}
-  Widget choices(String key,String label,List<String> options,{List<String> initial=const []}){final selected=choiceValue(key,initial);return stack([heading(label),Wrap(spacing:8,runSpacing:6,children:options.map((v)=>FilterChip(label:Text(v),selected:selected.contains(v),onSelected:busy?null:(yes)=>setState(()=>yes?selected.add(v):selected.remove(v)))).toList())]);}
-  Widget form(List<Widget> children)=>Form(key:formKey,child:stack(children));
-  Widget menu(String title,String target,{String item='',String subtitle=''})=>ListTile(contentPadding:EdgeInsets.zero,title:Text(title),subtitle:subtitle.isEmpty?null:small(subtitle),trailing:const Icon(Icons.chevron_right),onTap:()async{if(admin&&target=='drivers'&&widget.backend is AdminRestBackend&&!developmentSession){await openDriverList();return;}go(target,item:item);});
-  Widget empty(String label)=>Padding(padding:const EdgeInsets.symmetric(vertical:28),child:Center(child:small(label)));
-  Widget pill(String label)=>Chip(label:Text(label,style:const TextStyle(fontSize:11)),backgroundColor:const Color(0xffe8f7fd),side:BorderSide.none,elevation:0);
-  Widget jobCard(Json j)=>box([Row(children:[pill(text(j,'type')),const Spacer(),small(text(j,'status'))]),heading(text(j,'title',text(j,'symptom','작업 의뢰'))),small(text(j,'area',text(j,'address'))),link('상세 보기',j['status']=='응답 대기'?'request':'detail',item:text(j,'id'))]);
-  Widget tabs(List<String> options,String selected,void Function(String) change)=>Wrap(spacing:6,runSpacing:6,children:options.map((v)=>ChoiceChip(label:Text(v),selected:v==selected,onSelected:busy?null:(_)=>setState(()=>change(v)))).toList());
+  Widget choices(String key,String label,List<String> options,{List<String> initial=const []}){final selected=choiceValue(key,initial);return stack([heading(label),Wrap(spacing:8,runSpacing:8,children:options.map((v)=>FilterChip(label:Text(v),selected:selected.contains(v),onSelected:busy?null:(yes)=>setState(()=>yes?selected.add(v):selected.remove(v)))).toList())]);}
+  Widget form(List<Widget> children)=>Form(key:formKey,child:_gapped(children,gap:_Space.lg));
+  Widget menu(String title,String target,{String item='',String subtitle='',IconData? icon})=>ListTile(minTileHeight:58,leading:icon==null?null:Icon(icon,color:Theme.of(context).colorScheme.primary),title:Text(title),subtitle:subtitle.isEmpty?null:Text(subtitle),trailing:const Icon(Icons.chevron_right),onTap:()async{if(admin&&target=='drivers'&&widget.backend is AdminRestBackend&&!developmentSession){await openDriverList();return;}go(target,item:item);});
+  Widget empty(String label)=>_EmptyState(label);
+  Widget pill(String label)=>Align(alignment:Alignment.centerLeft,widthFactor:1,child:_StatusPill(label));
+  Widget tag(String label)=>Align(alignment:Alignment.centerLeft,widthFactor:1,child:_StatusPill.tag(label));
+  Widget jobCard(Json j)=>box([Row(children:[Flexible(child:tag(text(j,'type'))),const Spacer(),pill(text(j,'status'))]),heading(text(j,'title',text(j,'symptom','작업 의뢰'))),_MetaLine(Icons.place_outlined,text(j,'area',text(j,'address'))),link('상세 보기',j['status']=='응답 대기'?'request':'detail',item:text(j,'id'))]);
+  Widget tabs(List<String> options,String selected,void Function(String) change)=>Wrap(spacing:8,runSpacing:8,children:options.map((v)=>ChoiceChip(label:Text(v),selected:v==selected,onSelected:busy?null:(_)=>setState(()=>change(v)))).toList());
   String get title=>({'server-request':'의뢰 상세','server-offer':'배차 요청','work-history':'지난 작업','server-report':'작업 보고서','server-statistics':'작업 통계','admin-accounts':'관리자 계정 관리','admin-create':'관리자 추가','admin-edit':'관리자 수정','admin-password':'내 비밀번호 변경','login':admin?'관리자앱':'기사앱','kakao-connected':'기사앱','home':'홈','jobs':'작업목록','work':'작업 상세','chat':admin?'기사 문의':'관리자 문의','more':'더보기','register':'가입 정보 등록','detail':'작업 상세','report':'작업 보고서','receptions':'상담 접수','reception':'접수 상세','dispatch':'배차 요청','drivers':'기사 관리','driver':'기사 정보','reports':'작업 보고서','report-edit':'보고서 수정','report-history':'원본 및 수정 이력','cancellations':'배차 취소 요청','cancellation':'취소 요청 검토','stats':'나의 작업 통계','result':'처리 결과','settings':'설정','requests':'배차 요청 내역','request':'배차 요청','cancel':'취소 사유','revisit':'재방문 사유','withdraw':'회원 탈퇴','recordings':'Softphone 녹음 연결','export':'조회 결과 내보내기','notifications':'알림'})[page]??'올체크';
   Widget publicPage(){
     if(!admin&&page=='register')return this.driverRegistration();
     if(page=='terms'||page=='privacy')return widget.backend==null?notice('문서를 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.'):documentPage();
-    if(admin)return form([const SizedBox(height:32),brandLogo(),heading('관리자앱'),field('username','아이디'),field('password','비밀번호'),button('로그인',loginAdmin),small('계정을 발급받은 후 로그인해 주세요. 로그인할 수 없으면 운영 담당자에게 문의해 주세요.')]);
-    if(page=='kakao-connected')return stack([const SizedBox(height:60),const Icon(Icons.check_circle_outline,size:76),heading('카카오 계정이 확인되었습니다.'),if(kakaoIdentity?.nickname!=null)Text(kakaoIdentity!.nickname!),button('계속',completeKakaoSignIn),button('로그아웃',logout,secondary:true)]);
-    return stack([const SizedBox(height:24),brandLogo(),const Center(child:Text('기사앱',style:TextStyle(fontSize:24,fontWeight:FontWeight.w800))),Center(child:small('빠르고 간편한 기사 업무 관리')),const SizedBox(height:24),FilledButton(style:FilledButton.styleFrom(backgroundColor:const Color(0xfffee500),foregroundColor:Colors.black),onPressed:busy?null:signInWithKakao,child:const Text('카카오 로그인')),Wrap(spacing:12,children:[TextButton(onPressed:()=>go('terms'),child:const Text('이용약관')),TextButton(onPressed:()=>go('privacy'),child:const Text('개인정보 처리방침'))])]);
+    if(admin)return _narrow(form([brandLogo(),centered('관리자앱',type.headlineSmall),field('username','아이디'),field('password','비밀번호'),button('로그인',loginAdmin),centered('계정을 발급받은 후 로그인해 주세요. 로그인할 수 없으면 운영 담당자에게 문의해 주세요.',type.bodySmall)]));
+    if(page=='kakao-connected')return _narrow(stack([const SizedBox(height:_Space.xxxl),const _Emblem(Icons.check_rounded,tone:_Tone.success),const SizedBox(height:_Space.sm),centered('카카오 계정이 확인되었습니다.',type.titleLarge),if(kakaoIdentity?.nickname!=null)centered(kakaoIdentity!.nickname!,type.bodyLarge),const SizedBox(height:_Space.md),button('계속',completeKakaoSignIn),button('로그아웃',logout,secondary:true)]));
+    return _narrow(stack([const SizedBox(height:_Space.sm),brandLogo(),const SizedBox(height:_Space.xs),centered('기사앱',type.headlineSmall),centered('빠르고 간편한 기사 업무 관리',type.bodySmall),const SizedBox(height:_Space.lg),FilledButton(style:FilledButton.styleFrom(minimumSize:const Size(0,56),backgroundColor:const Color(0xfffee500),foregroundColor:const Color(0xe6000000)),onPressed:busy?null:signInWithKakao,child:const Text('카카오 로그인')),Wrap(alignment:WrapAlignment.center,spacing:_Space.md,children:[TextButton(onPressed:()=>go('terms'),child:const Text('이용약관')),TextButton(onPressed:()=>go('privacy'),child:const Text('개인정보 처리방침'))])]));
   }
   Future<void> signInWithKakao()async{
     if(busy)return;setState((){busy=true;kakaoIdentity=null;});
@@ -179,9 +176,9 @@ class _WorkflowShellState extends State<WorkflowShell> with WidgetsBindingObserv
 
   Widget gated(){
     final rejected=s.account?['status']=='반려';
-    return stack([
-      const SizedBox(height:40),const Icon(Icons.schedule,size:70),
-      heading(rejected?'가입 신청이 반려되었습니다.':'가입 상태를 확인해 주세요.'),
+    return _narrow(stack([
+      const SizedBox(height:_Space.xxl),_Emblem(rejected?Icons.assignment_late_outlined:Icons.schedule_rounded,tone:rejected?_Tone.danger:_Tone.info),
+      const SizedBox(height:_Space.sm),centered(rejected?'가입 신청이 반려되었습니다.':'가입 상태를 확인해 주세요.',type.titleLarge),
       notice(rejected?text(s.account!,'reason','정보 보완이 필요합니다.'):s.account?['status']=='탈퇴'?'탈퇴 처리된 계정입니다.':'관리자 검토가 진행 중입니다.'),
       if(canSkipReview)...[
         button('임시로 관리자 검토 건너뛰기',()=>enterDevelopment(preserveProfile:true,skipReview:true)),
@@ -190,7 +187,7 @@ class _WorkflowShellState extends State<WorkflowShell> with WidgetsBindingObserv
       if(rejected)button('다시 신청하기',()async{if(await act(()=>s.data['draft']=jsonDecode(jsonEncode(s.profile)) as Json)){registrationStep=1;go('register');}}),
       if(widget.backend is DriverOnboardingBackend)button('가입 상태 새로고침',refreshState,secondary:true),
       button('로그아웃',logout,secondary:true),
-    ]);
+    ]));
   }
   Future<void> logout()async{
     if(!await confirm('로그아웃할까요?'))return;
@@ -208,18 +205,19 @@ class _WorkflowShellState extends State<WorkflowShell> with WidgetsBindingObserv
     });
   }
   Widget commonPage(){
-    if(page=='result')return stack([const SizedBox(height:60),const Icon(Icons.check_circle_outline,size:76,color:Color(0xff55bbcc)),heading(outcomeTitle),small(outcomeText),link('계속',outcomeTarget,item:outcomeId),link('홈으로 이동','home')]);
+    if(page=='result')return _narrow(stack([const SizedBox(height:_Space.xxxl),const _Emblem(Icons.check_rounded,tone:_Tone.success),const SizedBox(height:_Space.sm),centered(outcomeTitle,type.titleLarge),centered(outcomeText,type.bodySmall),const SizedBox(height:_Space.md),button('계속',()=>go(outcomeTarget,item:outcomeId)),link('홈으로 이동','home')]));
     return const SizedBox.shrink();
   }
-  Widget sdkRegistrationPage()=>page=='settings'&&id=='profile'?genericSettings():stack([
-    heading('${text(s.profile,'name','카카오 사용자')}님, 안녕하세요'),
-    const Icon(Icons.assignment_outlined,size:64),
-    heading('가입 정보를 입력해 주세요.'),
+  Widget sdkRegistrationPage()=>page=='settings'&&id=='profile'?genericSettings():_narrow(stack([
+    _Hero(children:[greeting(text(s.profile,'name','카카오 사용자'))]),
+    const SizedBox(height:_Space.sm),
+    const _Emblem(Icons.assignment_outlined),
+    centered('가입 정보를 입력해 주세요.',type.titleLarge),
     notice('가입 정보를 입력하고 신청을 완료하면 관리자 검토가 시작됩니다.'),
     button('가입 정보 입력',()=>go('register')),
     button('내 정보 수정',()=>go('settings',item:'profile'),secondary:true),
     button('로그아웃',logout,secondary:true),
-  ]);
+  ]));
   @override Widget build(BuildContext context){
     final allowed=signedIn&&(admin||!sdkOnlySession&&s.account?['status']=='활성');
     final content=page=='register'?publicPage():sdkOnlySession?sdkRegistrationPage():page=='notifications'&&signedIn?inbox():page=='result'?commonPage():!signedIn?publicPage():!allowed?gated():page=='result'?commonPage():admin?this.adminPage():this.driverPage();
@@ -229,7 +227,7 @@ class _WorkflowShellState extends State<WorkflowShell> with WidgetsBindingObserv
         (!admin || id.isNotEmpty);
     final viewport = chatThread
         ? Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+            padding: const EdgeInsets.symmetric(horizontal: _Space.xl, vertical: _Space.md),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -239,14 +237,14 @@ class _WorkflowShellState extends State<WorkflowShell> with WidgetsBindingObserv
               ],
             ),
           )
-        : SingleChildScrollView(padding:const EdgeInsets.all(24),child:stack([if(sdkOnlySession)notice('카카오 로그인 완료 · 가입 정보는 입력할 수 있으며 사업자 확인과 가입 신청은 서버 연결 후 가능합니다.'),if(developmentSession)notice('개발용 화면입니다. 실제 가입 승인이나 서버 데이터 변경은 이루어지지 않습니다.'),if(s.startupWarning.isNotEmpty)notice(s.startupWarning,error:true),if(developmentAccessEnabled&&page=='login')button('개발용으로 입장',enterDevelopment,secondary:true),if(developmentAccessEnabled&&!admin&&!developmentSession&&page=='register')button('개발용: 승인 대기 건너뛰기',()=>enterDevelopment(preserveProfile:true),secondary:true),content]));
+        : SingleChildScrollView(padding:const EdgeInsets.fromLTRB(_Space.xl,_Space.lg,_Space.xl,_Space.xxxl),child:stack([if(sdkOnlySession)notice('카카오 로그인 완료 · 가입 정보는 입력할 수 있으며 사업자 확인과 가입 신청은 서버 연결 후 가능합니다.'),if(developmentSession)notice('개발용 화면입니다. 실제 가입 승인이나 서버 데이터 변경은 이루어지지 않습니다.'),if(s.startupWarning.isNotEmpty)notice(s.startupWarning,error:true),if(developmentAccessEnabled&&page=='login')button('개발용으로 입장',enterDevelopment,secondary:true),if(developmentAccessEnabled&&!admin&&!developmentSession&&page=='register')button('개발용: 승인 대기 건너뛰기',()=>enterDevelopment(preserveProfile:true),secondary:true),content]));
     final scroll = Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: admin ? 1100 : 520),
+        constraints: BoxConstraints(maxWidth: admin ? 960 : 560),
         child: viewport,
       ),
     );
-    return PopScope(canPop:false,onPopInvokedWithResult:(didPop,result){if(!didPop)back();},child:Scaffold(appBar:AppBar(title:Text(title),leading:history.isNotEmpty?IconButton(icon:const Icon(Icons.chevron_left),onPressed:back):null,actions:[if(allowed&&receptionOnlySession)IconButton(tooltip:'녹음 폴더',icon:const Icon(Icons.folder_open),onPressed:()=>go('recordings')),if(allowed&&receptionOnlySession)IconButton(tooltip:'로그아웃',icon:const Icon(Icons.logout),onPressed:logout),if(allowed&&!receptionOnlySession)IconButton(tooltip:'알림',icon:const Icon(Icons.notifications_outlined),onPressed:(){go('notifications');unawaited(loadInbox());}),if(allowed)IconButton(tooltip:'새로고침',icon:const Icon(Icons.refresh),onPressed:busy?null:(){refresh(()=>connectedReload++);unawaited(refreshState());}),if(busy)const Padding(padding:EdgeInsets.all(16),child:SizedBox(width:22,height:22,child:CircularProgressIndicator(strokeWidth:2)))]),body:SafeArea(top:false,child:LayoutBuilder(builder:(context,constraints)=>admin&&showNav&&constraints.maxWidth>900?Row(children:[NavigationRail(selectedIndex:index,onDestinationSelected:(i)=>go(navPages[i]),labelType:NavigationRailLabelType.all,destinations:const [NavigationRailDestination(icon:Icon(Icons.home_outlined),label:Text('홈')),NavigationRailDestination(icon:Icon(Icons.assignment_outlined),label:Text('작업목록')),NavigationRailDestination(icon:Icon(Icons.chat_bubble_outline),label:Text('문의')),NavigationRailDestination(icon:Icon(Icons.more_horiz),label:Text('더보기'))]),const VerticalDivider(width:1),Expanded(child:scroll)]):scroll)),bottomNavigationBar:showNav&&!wide?SafeArea(top:false,child:NavigationBar(selectedIndex:index,onDestinationSelected:(i)=>go(navPages[i]),destinations:const [NavigationDestination(icon:Icon(Icons.home_outlined),label:'홈'),NavigationDestination(icon:Icon(Icons.assignment_outlined),label:'작업목록'),NavigationDestination(icon:Icon(Icons.chat_bubble_outline),label:'문의'),NavigationDestination(icon:Icon(Icons.more_horiz),label:'더보기')])):null));
+    return PopScope(canPop:false,onPopInvokedWithResult:(didPop,result){if(!didPop)back();},child:Scaffold(appBar:AppBar(titleSpacing:history.isNotEmpty?_Space.xs:_Space.xl,title:Text(title),leading:history.isNotEmpty?IconButton(icon:const Icon(Icons.chevron_left),onPressed:back):null,actions:[if(allowed&&receptionOnlySession)IconButton(tooltip:'녹음 폴더',icon:const Icon(Icons.folder_open),onPressed:()=>go('recordings')),if(allowed&&receptionOnlySession)IconButton(tooltip:'로그아웃',icon:const Icon(Icons.logout),onPressed:logout),if(allowed&&!receptionOnlySession)IconButton(tooltip:'알림',icon:const Icon(Icons.notifications_outlined),onPressed:(){go('notifications');unawaited(loadInbox());}),if(allowed)IconButton(tooltip:'새로고침',icon:const Icon(Icons.refresh),onPressed:busy?null:(){refresh(()=>connectedReload++);unawaited(refreshState());}),if(busy)const Padding(padding:EdgeInsets.all(16),child:SizedBox(width:22,height:22,child:CircularProgressIndicator(strokeWidth:2)))]),body:SafeArea(top:false,child:LayoutBuilder(builder:(context,constraints)=>admin&&showNav&&constraints.maxWidth>900?Row(children:[NavigationRail(selectedIndex:index,onDestinationSelected:(i)=>go(navPages[i]),labelType:NavigationRailLabelType.all,minWidth:96,leading:Padding(padding:const EdgeInsets.symmetric(vertical:_Space.md),child:Image.asset('assets/branding/startup_logo.png',package:'allcheck_ui',width:44,height:44,excludeFromSemantics:true)),destinations:const [NavigationRailDestination(padding:EdgeInsets.symmetric(vertical:_Space.xs),icon:Icon(Icons.home_outlined),selectedIcon:Icon(Icons.home_rounded),label:Text('홈')),NavigationRailDestination(padding:EdgeInsets.symmetric(vertical:_Space.xs),icon:Icon(Icons.assignment_outlined),selectedIcon:Icon(Icons.assignment),label:Text('작업목록')),NavigationRailDestination(padding:EdgeInsets.symmetric(vertical:_Space.xs),icon:Icon(Icons.chat_bubble_outline),selectedIcon:Icon(Icons.chat_bubble),label:Text('문의')),NavigationRailDestination(padding:EdgeInsets.symmetric(vertical:_Space.xs),icon:Icon(Icons.more_horiz),label:Text('더보기'))]),const VerticalDivider(width:1),Expanded(child:scroll)]):scroll)),bottomNavigationBar:showNav&&!wide?DecoratedBox(decoration:const BoxDecoration(color:_Brand.surface,border:Border(top:BorderSide(color:_Brand.line))),child:Padding(padding:const EdgeInsets.only(top:1),child:NavigationBar(selectedIndex:index,onDestinationSelected:(i)=>go(navPages[i]),destinations:const [NavigationDestination(icon:Icon(Icons.home_outlined),selectedIcon:Icon(Icons.home_rounded),label:'홈'),NavigationDestination(icon:Icon(Icons.assignment_outlined),selectedIcon:Icon(Icons.assignment),label:'작업목록'),NavigationDestination(icon:Icon(Icons.chat_bubble_outline),selectedIcon:Icon(Icons.chat_bubble),label:'문의'),NavigationDestination(icon:Icon(Icons.more_horiz),label:'더보기')]))):null));
   }
 }

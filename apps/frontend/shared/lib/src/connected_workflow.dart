@@ -582,26 +582,43 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
                 ),
         ),
         if (data['readOnly'] == true)
-          const Text('읽기 전용 대화입니다.')
+          const _Notice('읽기 전용 대화입니다.')
         else
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _message,
-                  enabled: !_sending,
-                  maxLength: 2000,
-                  decoration: const InputDecoration(labelText: '메시지'),
+          Padding(
+            padding: const EdgeInsets.only(top: _Space.md),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _message,
+                    enabled: !_sending,
+                    maxLength: 2000,
+                    // The counter only appears when the limit is close.
+                    buildCounter:
+                        (
+                          context, {
+                          required currentLength,
+                          required isFocused,
+                          maxLength,
+                        }) => currentLength > 1800
+                        ? Text('$currentLength / $maxLength')
+                        : null,
+                    decoration: const InputDecoration(labelText: '메시지'),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              FilledButton(
-                onPressed: _sending ? null : _send,
-                child: const Text('전송'),
-              ),
-            ],
+                const SizedBox(width: _Space.md),
+                FilledButton(
+                  onPressed: _sending ? null : _send,
+                  child: const Text('전송'),
+                ),
+              ],
+            ),
           ),
-        if (_sendError.isNotEmpty) Text(_sendError),
+        if (_sendError.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: _Space.sm),
+            child: _Notice(_sendError, error: true),
+          ),
       ],
     );
   }
@@ -613,249 +630,340 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
     builder: (context, snapshot) {
       if (snapshot.connectionState != ConnectionState.done &&
           !snapshot.hasData) {
-        return const Center(child: CircularProgressIndicator());
+        return const Padding(
+          padding: EdgeInsets.symmetric(vertical: _Space.xxxl),
+          child: Center(child: CircularProgressIndicator()),
+        );
       }
       if (snapshot.hasError) {
         final error = snapshot.error;
-        return Column(
-          children: [
-            Text(error is ServiceFailure ? error.message : '조회에 실패했습니다.'),
-            OutlinedButton(onPressed: _reload, child: const Text('다시 조회')),
-          ],
-        );
+        return _gapped([
+          _Notice(
+            error is ServiceFailure ? error.message : '조회에 실패했습니다.',
+            error: true,
+          ),
+          OutlinedButton(onPressed: _reload, child: const Text('다시 조회')),
+        ]);
       }
       final data = snapshot.data ?? {};
-      if (widget.operation == 'chat/messages') return _chatThread(data);
-      if (widget.operation == 'driver/work') return _workDetail(data);
-      if (widget.operation == 'dashboard/request') return _requestDetail(data);
-      if (widget.operation == 'driver/offer')
-        return Column(
-          children: [
-            _row('작업 유형', _workTypes[data['workType']] ?? ''),
-            _row('방문 지역', text(data, 'addressArea')),
-            if (data['distanceMeters'] case final num distance)
-              _row('직선 거리', '${(distance / 1000).toStringAsFixed(1)} km'),
-            _row('증상', text(data, 'symptoms')),
-            _row('방문 일정', _visitWindow(data)),
-            if (text(data, 'notes').isNotEmpty)
-              _row('특이사항', text(data, 'notes')),
-            _row('응답 기한', _dateTime(data['expiresAt'])),
-            if (data['canRespond'] == true) ...[
-              FilledButton(
-                onPressed: _sending ? null : () => _respond(data, 'ACCEPT'),
-                child: const Text('수락'),
-              ),
-              OutlinedButton(
-                onPressed: _sending ? null : () => _respond(data, 'REJECT'),
-                child: const Text('거절'),
-              ),
-            ] else
-              _row('배차 상태', _offerStatus(data)),
-            if (_sendError.isNotEmpty) Text(_sendError),
-          ],
-        );
-      if (widget.operation == 'driver/statistics')
-        return Column(
-          children: [
-            for (final e in {
-              'assignments': '배정',
-              'completed': '완료',
-              'cancelled': '취소',
-            }.entries)
-              _row(e.value, text(data, e.key)),
-            _row(
-              '월별 정산금 합계',
-              data['settlementTotalKrw'] == null
-                  ? '—'
-                  : _formatWon(text(data, 'settlementTotalKrw')),
-            ),
-            for (final type in records(data['workTypes']))
-              _row(
-                _workTypes[type['workType']] ?? text(type, 'workType'),
-                text(type, 'count'),
-              ),
-          ],
-        );
-      if (widget.operation == 'work/report-detail') {
-        final latest = data['latest'] as Json? ?? {};
-        return Column(
-          children: [
-            ..._reportContent(latest),
-            for (final phase in ['beforePhotoIds', 'afterPhotoIds'])
-              for (final photo in strings(data[phase]).indexed)
-                OutlinedButton(
-                  onPressed: () => _photo(data, photo.$2),
-                  child: Text(
-                    '작업 ${phase == 'beforePhotoIds' ? '전' : '후'} 사진 ${photo.$1 + 1}',
-                  ),
-                ),
-            ExpansionTile(
-              title: const Text('원본 및 수정 이력'),
-              children: [
-                const ListTile(title: Text('최초 제출 원본')),
-                ..._reportContent(data['original'] as Json? ?? {}),
-                for (final revision in records(data['revisions']))
-                  ..._reportRevision(revision),
-              ],
-            ),
-            if (widget.api is AdminRestBackend)
-              OutlinedButton(
-                onPressed: _sending ? null : () => _revise(data, latest),
-                child: const Text('보고서 수정'),
-              ),
-            if (_sendError.isNotEmpty) Text(_sendError),
-          ],
-        );
-      }
-      final items = records(data['items']);
-      final rooms = widget.operation == 'chat/rooms';
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (!rooms)
-            OutlinedButton(
-              onPressed: _sending
-                  ? null
-                  : () => setState(() {
-                      _page = 1;
-                      _result = _load();
-                    }),
-              child: const Text('새로고침'),
-            ),
-          if (widget.operation == 'dashboard/statistics') ...[
-            const Text('최근 30일 작업 통계 · 한국시간'),
-            if (data['metrics'] case final Json metrics)
-              for (final entry in const {
-                'totalRequests': '전체 의뢰',
-                'openRequests': '진행 중',
-                'completedRequests': '완료',
-                'cancelledRequests': '취소',
-                'totalCostKrw': '총 작업비(원)',
-              }.entries)
-                ListTile(
-                  title: Text(entry.value),
-                  trailing: Text(text(metrics, entry.key)),
-                )
-            else
-              const Text('조회 기간에 의뢰가 없습니다.'),
-          ] else ...[
-            if (rooms) const Text('새 대화는 기사 관리에서 기사를 선택해 시작할 수 있습니다.'),
-            if (items.isEmpty) const Text('조회 결과가 없습니다.'),
-            for (final row in items)
-              if (rooms)
-                ListTile(
-                  title: Text(text(row['driver'] as Json, 'name')),
-                  subtitle: Text(text(row['lastMessage'] as Json, 'body')),
-                  trailing: Text(text(row, 'unreadCount')),
-                  onTap: () =>
-                      widget.onThread!(text(row['driver'] as Json, 'driverId')),
-                )
-              else if (widget.operation == 'driver/offers')
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(text(row, 'addressArea')),
-                        Text(text(row, 'symptoms')),
-                        Text(_visitWindow(row)),
-                        TextButton(
-                          onPressed: () =>
-                              widget.onOpen?.call(text(row, 'offerId')),
-                          child: const Text('제안 상세'),
-                        ),
-                        if (row['canRespond'] == true)
-                          Wrap(
-                            spacing: 8,
-                            children: [
-                              FilledButton(
-                                onPressed: _sending
-                                    ? null
-                                    : () => _respond(row, 'ACCEPT'),
-                                child: const Text('수락'),
-                              ),
-                              OutlinedButton(
-                                onPressed: _sending
-                                    ? null
-                                    : () => _respond(row, 'REJECT'),
-                                child: const Text('거절'),
-                              ),
-                            ],
-                          )
-                        else
-                          Text(_offerStatus(row)),
-                      ],
-                    ),
-                  ),
-                )
-              else if (widget.operation == 'work/reports')
-                ListTile(
-                  title: Text(text(row, 'workId')),
-                  subtitle: Text(_dateTime(row['submittedAt'])),
-                  onTap: () => widget.onOpen?.call(text(row, 'reportId')),
-                )
-              else if (widget.operation == 'driver/works' ||
-                  widget.operation == 'driver/history')
-                ListTile(
-                  title: Text(text(row, 'address')),
-                  subtitle: Text(
-                    '${text(row, 'symptoms')}\n방문 ${_visitWindow(row)}',
-                  ),
-                  isThreeLine: true,
-                  trailing: Text(_workStatus(text(row, 'workStatus'))),
-                  onTap: widget.onOpen == null
-                      ? null
-                      : () => widget.onOpen!(text(row, 'workId')),
-                )
-              else
-                ListTile(
-                  title: Text(text(row, 'address')),
-                  subtitle: Text(
-                    row['cancellation'] is Json
-                        ? text(row['cancellation'] as Json, 'reasonDetail')
-                        : text(row, 'symptoms'),
-                  ),
-                  onTap: widget.onOpen == null
-                      ? null
-                      : () => widget.onOpen!(text(row, 'requestId')),
-                  trailing: Text(
-                    row['requestStatus'] != null
-                        ? _requestStatus(text(row, 'requestStatus'))
-                        : _workStatus(text(row, 'workStatus')),
-                  ),
-                ),
-            if (_page > 1 || data['hasNext'] == true)
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  TextButton(
-                    onPressed: _page > 1
-                        ? () => setState(() {
-                            _page--;
-                            _result = _load();
-                          })
-                        : null,
-                    child: const Text('이전'),
-                  ),
-                  Text('$_page'),
-                  TextButton(
-                    onPressed: data['hasNext'] == true
-                        ? () => setState(() {
-                            _page++;
-                            _result = _load();
-                          })
-                        : null,
-                    child: const Text('다음'),
-                  ),
-                ],
-              ),
-          ],
-          if (_sendError.isNotEmpty) Text(_sendError),
-        ],
-      );
+      return switch (widget.operation) {
+        'chat/messages' => _chatThread(data),
+        'driver/work' => _workDetail(data),
+        'dashboard/request' => _requestDetail(data),
+        'driver/offer' => _offerDetail(data),
+        'driver/statistics' => _driverStatistics(data),
+        'work/report-detail' => _reportDetail(data),
+        'dashboard/statistics' => _dashboardStatistics(data),
+        _ => _list(data),
+      };
     },
   );
+
+  Widget _offerDetail(Json data) => _gapped(gap: _Space.lg, [
+    _Panel(
+      children: [
+        _divided([
+          _row('작업 유형', _workTypes[data['workType']] ?? ''),
+          _row('방문 지역', text(data, 'addressArea')),
+          if (data['distanceMeters'] case final num distance)
+            _row('직선 거리', '${(distance / 1000).toStringAsFixed(1)} km'),
+          _row('증상', text(data, 'symptoms')),
+          _row('방문 일정', _visitWindow(data)),
+          if (text(data, 'notes').isNotEmpty) _row('특이사항', text(data, 'notes')),
+          _row('응답 기한', _dateTime(data['expiresAt'])),
+          if (data['canRespond'] != true) _row('배차 상태', _offerStatus(data)),
+        ]),
+      ],
+    ),
+    if (data['canRespond'] == true) _responseButtons(data),
+    if (_sendError.isNotEmpty) _Notice(_sendError, error: true),
+  ]);
+
+  Widget _responseButtons(Json offer) => _decision(
+    secondary: OutlinedButton(
+      onPressed: _sending ? null : () => _respond(offer, 'REJECT'),
+      child: const Text('거절'),
+    ),
+    primary: FilledButton(
+      onPressed: _sending ? null : () => _respond(offer, 'ACCEPT'),
+      child: const Text('수락'),
+    ),
+  );
+
+  Widget _driverStatistics(Json data) {
+    final types = records(data['workTypes']);
+    return _gapped([
+      _AutoGrid(
+        minWidth: 88,
+        children: [
+          for (final e in const {
+            'assignments': '배정',
+            'completed': '완료',
+            'cancelled': '취소',
+          }.entries)
+            _Stat(e.value, text(data, e.key, '-')),
+        ],
+      ),
+      _Stat(
+        '월별 정산금 합계',
+        data['settlementTotalKrw'] == null
+            ? '—'
+            : _formatWon(text(data, 'settlementTotalKrw')),
+      ),
+      if (types.isNotEmpty)
+        _Panel(
+          children: [
+            _divided([
+              for (final type in types)
+                _CountRow(
+                  _workTypes[type['workType']] ?? text(type, 'workType'),
+                  '${text(type, 'count', '0')}건',
+                ),
+            ]),
+          ],
+        ),
+    ]);
+  }
+
+  Widget _reportDetail(Json data) {
+    final latest = data['latest'] as Json? ?? {};
+    final photos = [
+      for (final phase in ['beforePhotoIds', 'afterPhotoIds'])
+        for (final photo in strings(data[phase]).indexed)
+          OutlinedButton(
+            onPressed: () => _photo(data, photo.$2),
+            child: Text(
+              '작업 ${phase == 'beforePhotoIds' ? '전' : '후'} 사진 ${photo.$1 + 1}',
+            ),
+          ),
+    ];
+    return _gapped(gap: _Space.lg, [
+      _Panel(children: [_divided(_reportContent(latest))]),
+      if (photos.isNotEmpty) _AutoGrid(children: photos),
+      _Group([
+        ExpansionTile(
+          title: const Text('원본 및 수정 이력'),
+          childrenPadding: _expandedPadding,
+          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('최초 제출 원본', style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: _Space.md),
+            _divided(_reportContent(data['original'] as Json? ?? {})),
+            for (final revision in records(data['revisions'])) ...[
+              const Divider(height: _Space.xxxl, color: _Brand.lineStrong),
+              _divided(_reportRevision(revision)),
+            ],
+          ],
+        ),
+      ]),
+      if (widget.api is AdminRestBackend)
+        OutlinedButton(
+          onPressed: _sending ? null : () => _revise(data, latest),
+          child: const Text('보고서 수정'),
+        ),
+      if (_sendError.isNotEmpty) _Notice(_sendError, error: true),
+    ]);
+  }
+
+  Widget _refreshControl() => _reloadButton(
+    _sending
+        ? null
+        : () => setState(() {
+            _page = 1;
+            _result = _load();
+          }),
+  );
+
+  Widget _dashboardStatistics(Json data) => _gapped([
+    _refreshControl(),
+    Text('최근 30일 작업 통계 · 한국시간', style: Theme.of(context).textTheme.titleMedium),
+    if (data['metrics'] case final Json metrics) ...[
+      _AutoGrid(
+        children: [
+          for (final entry in const {
+            'totalRequests': '전체 의뢰',
+            'openRequests': '진행 중',
+            'completedRequests': '완료',
+            'cancelledRequests': '취소',
+          }.entries)
+            _Stat(entry.value, text(metrics, entry.key, '-')),
+        ],
+      ),
+      _Stat('총 작업비', _formatWon(text(metrics, 'totalCostKrw', '0'))),
+    ] else
+      const _EmptyState('조회 기간에 의뢰가 없습니다.'),
+    if (_sendError.isNotEmpty) _Notice(_sendError, error: true),
+  ]);
+
+  Widget _list(Json data) {
+    final items = records(data['items']);
+    final rooms = widget.operation == 'chat/rooms';
+    return _gapped([
+      if (!rooms) _refreshControl(),
+      if (rooms) const _Notice('새 대화는 기사 관리에서 기사를 선택해 시작할 수 있습니다.'),
+      if (items.isEmpty) const _EmptyState('조회 결과가 없습니다.'),
+      for (final row in items)
+        switch (widget.operation) {
+          'chat/rooms' => _roomCard(row),
+          'driver/offers' => _offerCard(row),
+          'work/reports' => _ListCard(
+            title: text(row, 'workId'),
+            lines: [
+              _MetaLine(Icons.schedule_rounded, _dateTime(row['submittedAt'])),
+            ],
+            onTap: () => widget.onOpen?.call(text(row, 'reportId')),
+          ),
+          'driver/works' || 'driver/history' => _workCard(row),
+          _ => _requestCard(row),
+        },
+      if (_page > 1 || data['hasNext'] == true)
+        _pager(
+          previous: TextButton(
+            onPressed: _page > 1
+                ? () => setState(() {
+                    _page--;
+                    _result = _load();
+                  })
+                : null,
+            child: const Text('이전'),
+          ),
+          label: '$_page',
+          next: TextButton(
+            onPressed: data['hasNext'] == true
+                ? () => setState(() {
+                    _page++;
+                    _result = _load();
+                  })
+                : null,
+            child: const Text('다음'),
+          ),
+        ),
+      if (_sendError.isNotEmpty) _Notice(_sendError, error: true),
+    ]);
+  }
+
+  Widget _roomCard(Json row) {
+    final driver = row['driver'] as Json;
+    final unread = int.tryParse(text(row, 'unreadCount')) ?? 0;
+    return _ListCard(
+      leading: Badge(
+        isLabelVisible: unread > 0,
+        backgroundColor: _Brand.danger,
+        label: Text('$unread'),
+        child: _Avatar(text(driver, 'name')),
+      ),
+      title: text(driver, 'name'),
+      lines: [
+        Text(
+          text(row['lastMessage'] as Json, 'body'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
+      onTap: () => widget.onThread!(text(driver, 'driverId')),
+    );
+  }
+
+  Widget _offerCard(Json row) {
+    final type = Theme.of(context).textTheme;
+    return _Panel(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(text(row, 'addressArea'), style: type.titleMedium),
+            ),
+            TextButton(
+              onPressed: () => widget.onOpen?.call(text(row, 'offerId')),
+              child: const Text('제안 상세'),
+            ),
+          ],
+        ),
+        Text(text(row, 'symptoms')),
+        _MetaLine(Icons.event_rounded, _visitWindow(row)),
+        if (row['canRespond'] == true)
+          _responseButtons(row)
+        else
+          _statusLine(_offerStatus(row)),
+      ],
+    );
+  }
+
+  Widget _workCard(Json row) => _ListCard(
+    status: _StatusPill(_workStatus(text(row, 'workStatus'))),
+    title: text(row, 'address'),
+    lines: [
+      Text(text(row, 'symptoms')),
+      _MetaLine(Icons.event_rounded, '방문 ${_visitWindow(row)}'),
+    ],
+    onTap: widget.onOpen == null
+        ? null
+        : () => widget.onOpen!(text(row, 'workId')),
+  );
+
+  Widget _requestCard(Json row) {
+    final status = row['requestStatus'] != null
+        ? _requestStatus(text(row, 'requestStatus'))
+        : _workStatus(text(row, 'workStatus'));
+    return _ListCard(
+      status: status.isEmpty ? null : _StatusPill(status),
+      title: text(row, 'address'),
+      lines: [
+        Text(
+          row['cancellation'] is Json
+              ? text(row['cancellation'] as Json, 'reasonDetail')
+              : text(row, 'symptoms'),
+        ),
+      ],
+      onTap: widget.onOpen == null
+          ? null
+          : () => widget.onOpen!(text(row, 'requestId')),
+    );
+  }
+
+  static const _expandedPadding = EdgeInsets.fromLTRB(
+    _Space.xl,
+    _Space.xs,
+    _Space.xl,
+    _Space.xl,
+  );
+
+  Widget _statusLine(String status) =>
+      Align(alignment: Alignment.centerLeft, child: _StatusPill(status));
+
+  /// A labelled status that stays readable at large text sizes.
+  Widget _statusRow(String label, String status) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(label, style: Theme.of(context).textTheme.labelMedium),
+      const SizedBox(height: _Space.sm),
+      _StatusPill(status),
+    ],
+  );
+
+  /// Position on the check rail; a cancelled work has no rail.
+  static int? _workStage(String status) => switch (status) {
+    'NOT_STARTED' => 0,
+    'EN_ROUTE' => 1,
+    'ARRIVED' => 2,
+    'IN_PROGRESS' || 'REVISIT_REQUIRED' => 3,
+    'WORK_DONE' => _workSteps.length,
+    _ => null,
+  };
+
+  Widget _progress(Json work, String label) {
+    final status = text(work, 'workStatus');
+    return _gapped(gap: _Space.lg, [
+      _statusRow(label, _workStatus(status)),
+      if (_workStage(status) case final stage?)
+        _CheckRail(
+          steps: _workSteps,
+          current: stage,
+          attention: status == 'REVISIT_REQUIRED',
+        ),
+    ]);
+  }
 
   static const _workStatuses = {
     'NOT_STARTED': '출발 전',
@@ -932,11 +1040,8 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
         : '$from ~ $to';
   }
 
-  Widget _row(String label, String value) => ListTile(
-    contentPadding: EdgeInsets.zero,
-    title: Text(label),
-    subtitle: SelectableText(value.isEmpty ? '-' : value),
-  );
+  Widget _row(String label, String value) =>
+      _InfoRow(label, value.isEmpty ? '-' : value, selectable: true);
 
   static const _reportFields = {
     'workDescription': '작업 내용',
@@ -953,7 +1058,6 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
     final before = revision['before'] as Json? ?? {};
     final after = revision['after'] as Json? ?? {};
     return [
-      const Divider(),
       _row('수정 버전', text(revision, 'version')),
       _row('수정자 ID', text(revision, 'adminId')),
       _row('수정 시각(한국시간)', _dateTime(revision['revisedAt'], inSeoul: true)),
@@ -1093,88 +1197,124 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
               work['workStatus'] != 'CANCELLED',
         )
         .firstOrNull;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _row('의뢰 상태', _requestStatus(text(request, 'requestStatus'))),
-        _row('현장 주소', text(request, 'address')),
-        _row('증상', text(request, 'symptoms')),
-        _row('방문 일정', _visitWindow(request)),
-        _row('고객 연락처', text(request, 'contactPhone')),
-        _row('특이사항', text(request, 'notes')),
-        if (currentWork != null) ...[
-          _row('담당 기사 번호', text(currentWork, 'driverId')),
-          _row('작업 진행 상태', _workStatus(text(currentWork, 'workStatus'))),
-          ..._revisitInfo(currentWork),
-        ],
-        if (request['followUpTarget'] is Json) ...[
-          _row(
-            '후속 조치 사유',
-            _dispatchStatuses[request['followUpReason']] ?? '상세 확인 필요',
-          ),
-          FilledButton(
-            onPressed: _sending
-                ? null
-                : () => _followUp(request, 'REDISPATCH', '재배차'),
-            child: const Text('재배차'),
-          ),
-          OutlinedButton(
-            onPressed: _sending
-                ? null
-                : () => _followUp(request, 'CANCEL_REQUEST', '의뢰 취소'),
-            child: const Text('의뢰 취소'),
+    return _gapped(gap: _Space.lg, [
+      _Panel(
+        gap: _Space.lg,
+        children: [
+          _statusRow('의뢰 상태', _requestStatus(text(request, 'requestStatus'))),
+          Text(
+            text(request, 'address'),
+            style: Theme.of(context).textTheme.titleLarge,
           ),
         ],
-        if (_sendError.isNotEmpty) Text(_sendError),
-        if (rounds.isNotEmpty)
+      ),
+      if (currentWork != null)
+        _Panel(
+          gap: _Space.lg,
+          children: [
+            _progress(currentWork, '작업 진행 상태'),
+            const Divider(),
+            _divided([
+              _row('담당 기사 번호', text(currentWork, 'driverId')),
+              ..._revisitInfo(currentWork),
+            ]),
+          ],
+        ),
+      _Panel(
+        children: [
+          _divided([
+            _row('증상', text(request, 'symptoms')),
+            _row('방문 일정', _visitWindow(request)),
+            _row('고객 연락처', text(request, 'contactPhone')),
+            _row('특이사항', text(request, 'notes')),
+          ]),
+        ],
+      ),
+      if (request['followUpTarget'] is Json)
+        _Panel(
+          children: [
+            _row(
+              '후속 조치 사유',
+              _dispatchStatuses[request['followUpReason']] ?? '상세 확인 필요',
+            ),
+            _decision(
+              secondary: OutlinedButton(
+                onPressed: _sending
+                    ? null
+                    : () => _followUp(request, 'CANCEL_REQUEST', '의뢰 취소'),
+                child: const Text('의뢰 취소'),
+              ),
+              primary: FilledButton(
+                onPressed: _sending
+                    ? null
+                    : () => _followUp(request, 'REDISPATCH', '재배차'),
+                child: const Text('재배차'),
+              ),
+            ),
+          ],
+        ),
+      if (_sendError.isNotEmpty) _Notice(_sendError, error: true),
+      if (rounds.isNotEmpty)
+        _Group([
           ExpansionTile(
             key: ValueKey('dispatch-history/${request['requestId']}'),
             title: const Text('배차 이력'),
+            childrenPadding: _expandedPadding,
+            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               for (final (index, round) in rounds.indexed) ...[
-                _row(
-                  '${index + 1}차 배차',
-                  _dispatchStatuses[round['status']] ?? '상태 확인 필요',
-                ),
-                _row('검색 반경', '${text(round, 'radiusKm')} km'),
-                _row('배차 시작', _dateTime(round['createdAt'])),
-                if (round['work'] case final Json work) ...[
-                  _row('기사 번호', text(work, 'driverId')),
-                  _row('작업 상태', _workStatus(text(work, 'workStatus'))),
-                  if (work['cancellation'] case final Json cancellation)
-                    _row('취소 사유', text(cancellation, 'reasonDetail')),
-                ],
-                for (final offer in records(round['offers'])) ...[
-                  _row('기사 ${text(offer, 'driverId')} 제안', _offerStatus(offer)),
-                  _row('푸시 전달', switch (offer['deliveryStatus']) {
-                    'PENDING' => '전송 대기',
-                    'PROVIDER_ACCEPTED' => '푸시 서비스 접수',
-                    'FAILED' => '전송 실패',
-                    _ => '상태 확인 필요',
-                  }),
+                if (index > 0)
+                  const Divider(height: _Space.xxxl, color: _Brand.lineStrong),
+                _divided([
                   _row(
-                    '기기 수신',
-                    offer['receivedAt'] == null
-                        ? '미확인'
-                        : _dateTime(offer['receivedAt']),
+                    '${index + 1}차 배차',
+                    _dispatchStatuses[round['status']] ?? '상태 확인 필요',
                   ),
-                  _row(
-                    '제안 열람',
-                    offer['viewedAt'] == null
-                        ? '미확인'
-                        : _dateTime(offer['viewedAt']),
-                  ),
-                ],
+                  _row('검색 반경', '${text(round, 'radiusKm')} km'),
+                  _row('배차 시작', _dateTime(round['createdAt'])),
+                  if (round['work'] case final Json work) ...[
+                    _row('기사 번호', text(work, 'driverId')),
+                    _row('작업 상태', _workStatus(text(work, 'workStatus'))),
+                    if (work['cancellation'] case final Json cancellation)
+                      _row('취소 사유', text(cancellation, 'reasonDetail')),
+                  ],
+                  for (final offer in records(round['offers'])) ...[
+                    _row(
+                      '기사 ${text(offer, 'driverId')} 제안',
+                      _offerStatus(offer),
+                    ),
+                    _row('푸시 전달', switch (offer['deliveryStatus']) {
+                      'PENDING' => '전송 대기',
+                      'PROVIDER_ACCEPTED' => '푸시 서비스 접수',
+                      'FAILED' => '전송 실패',
+                      _ => '상태 확인 필요',
+                    }),
+                    _row(
+                      '기기 수신',
+                      offer['receivedAt'] == null
+                          ? '미확인'
+                          : _dateTime(offer['receivedAt']),
+                    ),
+                    _row(
+                      '제안 열람',
+                      offer['viewedAt'] == null
+                          ? '미확인'
+                          : _dateTime(offer['viewedAt']),
+                    ),
+                  ],
+                ]),
               ],
-              for (final decision in records(history['followUpDecisions']))
+              for (final decision in records(history['followUpDecisions'])) ...[
+                const Divider(height: _Space.xxxl, color: _Brand.lineStrong),
                 _row(
                   decision['decision'] == 'REDISPATCH' ? '재배차 결정' : '의뢰 취소 결정',
                   _dateTime(decision['decidedAt']),
                 ),
+              ],
             ],
           ),
-      ],
-    );
+        ]),
+    ]);
   }
 
   Iterable<Widget> _revisitInfo(Json work) sync* {
@@ -1193,56 +1333,73 @@ class _ConnectedWorkflowState extends State<_ConnectedWorkflow>
   Widget _workDetail(Json work) {
     final phone = work['contactPhone'] as String?;
     final photoDraft = widget.workPhotoDraft;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        OutlinedButton(onPressed: _reload, child: const Text('새로고침')),
-        _row('진행 상태', _workStatus(text(work, 'workStatus'))),
-        _row(
-          '작업 유형',
-          _workTypes[text(work, 'workType')] ?? text(work, 'workType'),
-        ),
-        _row('현장 주소', text(work, 'address')),
-        _row('방문 일정', _visitWindow(work)),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('고객 연락처'),
-          subtitle: SelectableText(phone ?? '완료·취소된 작업은 연락처를 표시하지 않습니다.'),
-          trailing: phone == null
-              ? null
-              : IconButton(
-                  tooltip: '연락처 복사',
-                  icon: const Icon(Icons.copy),
-                  onPressed: () async {
-                    await Clipboard.setData(ClipboardData(text: phone));
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('연락처를 복사했습니다.')),
-                      );
-                    }
-                  },
-                ),
-        ),
-        _row('증상', text(work, 'symptoms')),
-        _row('특이사항', text(work, 'notes')),
-        _row('배정 시각', _dateTime(work['assignedAt'])),
-        if (work['reportId'] is String)
-          OutlinedButton(
-            onPressed: () => widget.onOpen?.call(text(work, 'reportId')),
-            child: const Text('작업 보고서'),
+    final type = Theme.of(context).textTheme;
+    final revisit = _revisitInfo(work).toList();
+    return _gapped(gap: _Space.lg, [
+      _reloadButton(_reload),
+      _Panel(
+        gap: _Space.lg,
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: _StatusPill.tag(
+              _workTypes[text(work, 'workType')] ??
+                  text(work, 'workType', '작업'),
+            ),
           ),
-        if (photoDraft != null &&
-            (work['canTransition'] == true || work['canSubmitReport'] == true))
-          _WorkActions(
-            key: ValueKey(widget.threadId),
-            work: work,
-            api: widget.api,
-            photoDraft: photoDraft,
-            onChanged: _reload,
+          SelectableText(text(work, 'address', '-'), style: type.titleLarge),
+          _progress(work, '진행 상태'),
+        ],
+      ),
+      if (revisit.isNotEmpty) _Panel(children: [_divided(revisit)]),
+      _Panel(
+        children: [
+          _divided([
+            _row('방문 일정', _visitWindow(work)),
+            _InfoRow(
+              '고객 연락처',
+              phone ?? '완료·취소된 작업은 연락처를 표시하지 않습니다.',
+              selectable: true,
+              trailing: phone == null
+                  ? null
+                  : IconButton.filledTonal(
+                      tooltip: '연락처 복사',
+                      icon: const Icon(Icons.copy_rounded),
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: phone));
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('연락처를 복사했습니다.')),
+                          );
+                        }
+                      },
+                    ),
+            ),
+            _row('증상', text(work, 'symptoms')),
+            _row('특이사항', text(work, 'notes')),
+            _row('배정 시각', _dateTime(work['assignedAt'])),
+          ]),
+        ],
+      ),
+      if (work['reportId'] is String)
+        OutlinedButton(
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 62),
+            padding: _tilePadding,
           ),
-        ..._revisitInfo(work),
-      ],
-    );
+          onPressed: () => widget.onOpen?.call(text(work, 'reportId')),
+          child: const _TileLabel(Icons.description_outlined, '작업 보고서'),
+        ),
+      if (photoDraft != null &&
+          (work['canTransition'] == true || work['canSubmitReport'] == true))
+        _WorkActions(
+          key: ValueKey(widget.threadId),
+          work: work,
+          api: widget.api,
+          photoDraft: photoDraft,
+          onChanged: _reload,
+        ),
+    ]);
   }
 }
 
@@ -1271,10 +1428,12 @@ class _ChatMessageBubble extends StatelessWidget {
     final timestamp = time == null
         ? ''
         : '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+    const round = Radius.circular(_Corner.panel);
+    const tail = Radius.circular(6);
     return Semantics(
       label: outgoing ? '내가 보낸 메시지' : '받은 메시지',
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(vertical: _Space.xs),
         child: LayoutBuilder(
           builder: (context, constraints) => Align(
             alignment: outgoing ? Alignment.centerRight : Alignment.centerLeft,
@@ -1287,30 +1446,32 @@ class _ChatMessageBubble extends StatelessWidget {
                 children: [
                   DecoratedBox(
                     decoration: BoxDecoration(
-                      color: outgoing
-                          ? colors.primaryContainer
-                          : colors.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(14),
+                      color: outgoing ? colors.primary : _Brand.surface,
+                      border: outgoing ? null : Border.all(color: _Brand.line),
+                      borderRadius: BorderRadius.only(
+                        topLeft: round,
+                        topRight: round,
+                        bottomLeft: outgoing ? round : tail,
+                        bottomRight: outgoing ? tail : round,
+                      ),
                     ),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
+                        horizontal: 14,
+                        vertical: 9,
                       ),
                       child: Text(
                         body,
                         style: theme.textTheme.bodyMedium?.copyWith(
-                          color: outgoing
-                              ? colors.onPrimaryContainer
-                              : colors.onSurface,
+                          color: outgoing ? colors.onPrimary : _Brand.ink,
                         ),
                       ),
                     ),
                   ),
                   if (timestamp.isNotEmpty)
-                    Text(timestamp, style: theme.textTheme.bodySmall),
+                    Text(timestamp, style: theme.textTheme.labelSmall),
                   if (status.isNotEmpty)
-                    Text(status, style: theme.textTheme.bodySmall),
+                    Text(status, style: theme.textTheme.labelSmall),
                   if (retryButton != null) retryButton!,
                 ],
               ),

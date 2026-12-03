@@ -24,7 +24,7 @@ extension PlatformScreens on _WorkflowShellState {
       if (mounted) refresh(() => locationError = _locationSignalUnavailable);
     }
   });
-  Widget photoThumbnails(List<Json> photos)=>photos.isEmpty?small('등록된 사진이 없습니다.'):Wrap(spacing:8,runSpacing:8,children:photos.map((p){try{if(p['url']!=null&&Uri.tryParse(text(p,'url'))?.scheme=='https')return Image.network(text(p,'url'),width:120,height:90,fit:BoxFit.cover,errorBuilder:(c,e,st)=>const Icon(Icons.broken_image_outlined));return Image.memory(base64Decode(text(p,'base64')),width:120,height:90,fit:BoxFit.cover,errorBuilder:(c,e,st)=>const SizedBox(width:120,height:90,child:Icon(Icons.broken_image_outlined)));}catch(_){return const Icon(Icons.broken_image_outlined);}}).toList());
+  Widget photoThumbnails(List<Json> photos)=>photos.isEmpty?small('등록된 사진이 없습니다.'):Wrap(spacing:_Space.sm,runSpacing:_Space.sm,children:photos.map((p){Widget thumbnail;try{if(p['url']!=null&&Uri.tryParse(text(p,'url'))?.scheme=='https'){thumbnail=Image.network(text(p,'url'),width:104,height:80,fit:BoxFit.cover,errorBuilder:(c,e,st)=>const Icon(Icons.broken_image_outlined));}else{thumbnail=Image.memory(base64Decode(text(p,'base64')),width:104,height:80,fit:BoxFit.cover,errorBuilder:(c,e,st)=>const SizedBox(width:104,height:80,child:Icon(Icons.broken_image_outlined)));}}catch(_){return const Icon(Icons.broken_image_outlined);}return ClipRRect(borderRadius:BorderRadius.circular(_Space.md),child:thumbnail);}).toList());
   Widget photoSection(String key, Json report, {bool editable = true, VoidCallback? beforePick}) {
     report.putIfAbsent(key, () => <Json>[]);
     final photos = records(report[key]);
@@ -111,14 +111,18 @@ extension PlatformScreens on _WorkflowShellState {
     if(id=='notifications')return notificationSettings();
     if (id == 'business') {
       const labels = BusinessDocumentFields.labels;
-      return box([
-        kv(labels['businessNumber']!, p['businessNumber']),
-        kv(labels['company']!, p['company']),
-        kv(labels['owner']!, p['owner']),
-        kv('회사 대표번호', p['companyPhone']),
-        kv(labels['businessType']!, p['businessType']),
-        kv(labels['businessItem']!, p['businessItem']),
-        kv(labels['companyAddress']!, p['companyAddress']),
+      return stack([
+        box([
+          _divided([
+            kv(labels['businessNumber']!, p['businessNumber']),
+            kv(labels['company']!, p['company']),
+            kv(labels['owner']!, p['owner']),
+            kv('회사 대표번호', p['companyPhone']),
+            kv(labels['businessType']!, p['businessType']),
+            kv(labels['businessItem']!, p['businessItem']),
+            kv(labels['companyAddress']!, p['companyAddress']),
+          ]),
+        ]),
         notice('사업자 정보 변경은 관리자 확인 후 반영됩니다.'),
       ]);
     }
@@ -131,10 +135,14 @@ extension PlatformScreens on _WorkflowShellState {
     final profile = s.profile;
     var residence = text(profile, 'address');
     return form([
-      kv('근로자명', profile['name']),
-      kv('휴대폰 번호', profile['phone']),
-      kv('이메일', profile['email']),
-      kv('차량번호', profile['vehicle']),
+      box([
+        _divided([
+          kv('근로자명', profile['name']),
+          kv('휴대폰 번호', profile['phone']),
+          kv('이메일', profile['email']),
+          kv('차량번호', profile['vehicle']),
+        ]),
+      ]),
       TextFormField(
         initialValue: residence,
         keyboardType: TextInputType.streetAddress,
@@ -161,7 +169,7 @@ extension PlatformScreens on _WorkflowShellState {
     ]);
   }
 
-  Widget notificationSettings()=>stack([button('알림 권한 및 수신 설정',enablePush,secondary:true),if(pushStatus.isNotEmpty)notice(pushStatus),for(var i=0;i<4;i++)SwitchListTile(contentPadding:EdgeInsets.zero,title:Text((admin?['새 상담 접수','배차 상태 변경','기사 문의','기타 알림']:['배차 요청','배차 확정·취소','작업 상태 변경','관리자 문의'])[i]),value:(s.data['notifications'] as List)[i] as bool,onChanged:busy?null:(v)=>restWorkflow?s.change(()=>(s.data['notifications'] as List)[i]=v):command('notifications/preferences',{'index':i,'enabled':v},()=>(s.data['notifications'] as List)[i]=v)),]);
+  Widget notificationSettings()=>stack([button('알림 권한 및 수신 설정',enablePush,secondary:true),if(pushStatus.isNotEmpty)notice(pushStatus),_Group([for(var i=0;i<4;i++)SwitchListTile(title:Text((admin?['새 상담 접수','배차 상태 변경','기사 문의','기타 알림']:['배차 요청','배차 확정·취소','작업 상태 변경','관리자 문의'])[i]),value:(s.data['notifications'] as List)[i] as bool,onChanged:busy?null:(v)=>restWorkflow?s.change(()=>(s.data['notifications'] as List)[i]=v):command('notifications/preferences',{'index':i,'enabled':v},()=>(s.data['notifications'] as List)[i]=v))]),]);
   bool get usesConnectedChat =>
       !developmentSession &&
       (widget.backend is AdminRestBackend ||
@@ -178,29 +186,32 @@ extension PlatformScreens on _WorkflowShellState {
         onThread: (driverId) => go('chat', item: driverId),
       );
     }
-    if(admin&&id.isEmpty)return stack([TextField(decoration:const InputDecoration(labelText:'기사명 검색'),onChanged:(v)=>refresh(()=>search=v)),for(final d in s.drivers.where((d)=>text(d,'name').contains(search)))menu('${text(d,'name')} · ${text(d,'status')}','chat',item:text(d,'id')),if(s.drivers.isEmpty)empty('대화할 기사가 없습니다.')]);
+    if(admin&&id.isEmpty)return stack([TextField(decoration:const InputDecoration(labelText:'기사명 검색'),onChanged:(v)=>refresh(()=>search=v)),for(final d in s.drivers.where((d)=>text(d,'name').contains(search)))_Group([menu('${text(d,'name')} · ${text(d,'status')}','chat',item:text(d,'id'))]),if(s.drivers.isEmpty)empty('대화할 기사가 없습니다.')]);
     final readOnly = admin && s.find(s.drivers, id)['status'] != '활성';
     final messages = admin ? records((s.data['threads'] as Json)[id]) : s.messages;
     return form([
       if (readOnly) notice('비활성·탈퇴 기사의 과거 대화는 읽기 전용입니다.'),
-      for (final row in messages)
-        _ChatMessageBubble(
-          body: text(row, 'text'),
-          sentAt: text(row, 'at'),
-          outgoing: row['from'] == widget.role.name,
-          status: text(row, 'status'),
-          retryButton: !readOnly && row['status'] == '전송 실패'
-              ? button(
-                  '재전송',
-                  () => command(
-                    'chat/retry',
-                    {'threadId': id, 'messageId': text(row, 'id')},
-                    () => s.retryMessage(id, text(row, 'id')),
-                  ),
-                  secondary: true,
-                )
-              : null,
-        ),
+      if (messages.isNotEmpty)
+        _gapped(gap: 0, [
+          for (final row in messages)
+            _ChatMessageBubble(
+              body: text(row, 'text'),
+              sentAt: text(row, 'at'),
+              outgoing: row['from'] == widget.role.name,
+              status: text(row, 'status'),
+              retryButton: !readOnly && row['status'] == '전송 실패'
+                  ? button(
+                      '재전송',
+                      () => command(
+                        'chat/retry',
+                        {'threadId': id, 'messageId': text(row, 'id')},
+                        () => s.retryMessage(id, text(row, 'id')),
+                      ),
+                      secondary: true,
+                    )
+                  : null,
+            ),
+        ]),
       if (messages.isEmpty) empty('대화 내역이 없습니다.'),
       if (!readOnly) ...[
         field('message', '메시지', lines: true),

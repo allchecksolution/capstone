@@ -97,50 +97,46 @@ extension _ReceptionScreens on _WorkflowShellState {
         go('reception', item: lastResourceId);
       }
     }),
-    button('목록 새로고침', () => loadReceptions(), secondary: true),
+    _reloadButton(busy ? null : () => loadReceptions(), '목록 새로고침'),
     for (final c in s.consultations)
-      box([
-        pill(receptionStatus(c)),
-        menu(
-          text(c, 'id'),
-          'reception',
-          item: text(c, 'id'),
-          subtitle:
-              '${text(c, 'callerPhoneMasked', '발신번호 없음')} · '
-              '${_ConnectedWorkflowState._dateTime(c['receivedAt'], inSeoul: true)}',
-        ),
-      ]),
+      _ListCard(
+        status: pill(receptionStatus(c)),
+        title: text(c, 'id'),
+        lines: [
+          small(
+            '${text(c, 'callerPhoneMasked', '발신번호 없음')} · '
+            '${_ConnectedWorkflowState._dateTime(c['receivedAt'], inSeoul: true)}',
+          ),
+        ],
+        onTap: () => go('reception', item: text(c, 'id')),
+      ),
     if (s.consultations.isEmpty) empty('상담 접수가 없습니다.'),
     if (receptionPage.isNotEmpty)
-      Row(
-        children: [
-          if ((receptionPage['page'] as int? ?? 1) > 1)
-            TextButton(
-              onPressed: busy
-                  ? null
-                  : () => loadReceptions(
-                      pageNumber: (receptionPage['page'] as int) - 1,
-                    ),
-              child: const Text('이전 페이지'),
-            ),
-          Expanded(
-            child: Center(
-              child: Text(
-                '${receptionPage['page']} / ${math.max(1, receptionPage['totalPages'] as int? ?? 1)} 페이지',
-              ),
-            ),
-          ),
-          if ((receptionPage['page'] as int? ?? 1) <
-              (receptionPage['totalPages'] as int? ?? 1))
-            TextButton(
-              onPressed: busy
-                  ? null
-                  : () => loadReceptions(
-                      pageNumber: (receptionPage['page'] as int) + 1,
-                    ),
-              child: const Text('다음 페이지'),
-            ),
-        ],
+      _pager(
+        previous: (receptionPage['page'] as int? ?? 1) > 1
+            ? TextButton(
+                onPressed: busy
+                    ? null
+                    : () => loadReceptions(
+                        pageNumber: (receptionPage['page'] as int) - 1,
+                      ),
+                child: const Text('이전 페이지'),
+              )
+            : null,
+        label:
+            '${receptionPage['page']} / ${math.max(1, receptionPage['totalPages'] as int? ?? 1)} 페이지',
+        next:
+            (receptionPage['page'] as int? ?? 1) <
+                (receptionPage['totalPages'] as int? ?? 1)
+            ? TextButton(
+                onPressed: busy
+                    ? null
+                    : () => loadReceptions(
+                        pageNumber: (receptionPage['page'] as int) + 1,
+                      ),
+                child: const Text('다음 페이지'),
+              )
+            : null,
       ),
   ]);
 
@@ -148,6 +144,10 @@ extension _ReceptionScreens on _WorkflowShellState {
     final input = controller(key, initial);
     final parsed = DateTime.tryParse(input.text)?.toLocal();
     return OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(0, 56),
+        alignment: Alignment.centerLeft,
+      ),
       onPressed: busy
           ? null
           : () async {
@@ -176,10 +176,45 @@ extension _ReceptionScreens on _WorkflowShellState {
                 });
               }
             },
-      child: Text(
-        '$label * · ${parsed == null ? '날짜·시간 선택' : parsed.toString().substring(0, 16)}',
+      child: Row(
+        children: [
+          const Icon(Icons.event_rounded, size: 20),
+          const SizedBox(width: _Space.md),
+          Expanded(
+            child: Text(
+              '$label * · ${parsed == null ? '날짜·시간 선택' : parsed.toString().substring(0, 16)}',
+            ),
+          ),
+        ],
       ),
     );
+  }
+
+  /// Shows the analysis as labelled lines instead of raw JSON.
+  String analysisSummary(Object? analysis) {
+    if (analysis is! Map) return '$analysis';
+    const labels = {
+      'workType': '작업 유형',
+      'symptoms': '증상',
+      'address': '주소',
+      'contactPhone': '고객 연락처',
+      'desiredVisitFrom': '방문 희망 시작',
+      'desiredVisitTo': '방문 희망 종료',
+      'notes': '메모',
+    };
+    final lines = <String>[];
+    for (final MapEntry(:key, :value) in analysis.entries) {
+      if (value == null || '$value'.isEmpty) continue;
+      final shown = switch (key) {
+        'workType' => _ConnectedWorkflowState._workTypes[value] ?? '$value',
+        'desiredVisitFrom' || 'desiredVisitTo' =>
+          _ConnectedWorkflowState._dateTime(value, inSeoul: true),
+        _ when value is Map || value is List => jsonEncode(value),
+        _ => '$value',
+      };
+      lines.add('${labels[key] ?? key}: $shown');
+    }
+    return lines.isEmpty ? '분석된 항목이 없습니다.' : lines.join('\n');
   }
 
   Widget springReceptionDetail() {
@@ -207,15 +242,10 @@ extension _ReceptionScreens on _WorkflowShellState {
         kv('통화 상대 번호', c['callerPhoneMasked']),
         if (c['stt'] != null) kv('상담 내용', c['stt']),
         if (c['analysis'] != null)
-          kv(
-            '최초 분석 결과',
-            const JsonEncoder.withIndent('  ').convert(c['analysis']),
-          ),
+          kv('최초 분석 결과', analysisSummary(c['analysis'])),
         if (c['status'] == '분석 실패')
           notice(
-            editable
-                ? '분석 처리에 실패했습니다. 접수 정보를 직접 입력해 주세요.'
-                : '분석 처리에 실패했습니다.',
+            editable ? '분석 처리에 실패했습니다. 접수 정보를 직접 입력해 주세요.' : '분석 처리에 실패했습니다.',
             error: true,
           ),
         if (!editable) small('현재 접수 상태에서는 검토 정보를 수정할 수 없습니다.'),
@@ -289,29 +319,31 @@ extension _ReceptionScreens on _WorkflowShellState {
           }),
       ] else
         box([
-          for (final key in [
-            'type',
-            'phone',
-            'address',
-            'symptom',
-            'desiredVisitFrom',
-            'desiredVisitTo',
-            'notes',
-          ])
-            kv(
-              {
-                'type': '작업 유형',
-                'phone': '고객 연락처',
-                'address': '주소',
-                'symptom': '증상',
-                'desiredVisitFrom': '방문 시작',
-                'desiredVisitTo': '방문 종료',
-                'notes': '메모',
-              }[key]!,
-              key == 'desiredVisitFrom' || key == 'desiredVisitTo'
-                  ? _ConnectedWorkflowState._dateTime(c[key], inSeoul: true)
-                  : c[key],
-            ),
+          _divided([
+            for (final key in [
+              'type',
+              'phone',
+              'address',
+              'symptom',
+              'desiredVisitFrom',
+              'desiredVisitTo',
+              'notes',
+            ])
+              kv(
+                {
+                  'type': '작업 유형',
+                  'phone': '고객 연락처',
+                  'address': '주소',
+                  'symptom': '증상',
+                  'desiredVisitFrom': '방문 시작',
+                  'desiredVisitTo': '방문 종료',
+                  'notes': '메모',
+                }[key]!,
+                key == 'desiredVisitFrom' || key == 'desiredVisitTo'
+                    ? _ConnectedWorkflowState._dateTime(c[key], inSeoul: true)
+                    : c[key],
+              ),
+          ]),
         ]),
       if (c['reviewed'] == true && c['jobId'] == null)
         if (widget.backend is AdminRestBackend)

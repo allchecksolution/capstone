@@ -336,9 +336,9 @@ extension BackendScreens on _WorkflowShellState {
     finally{if(mounted){refresh(()=>busy=false);drainPending();}}
   }
 
-  Widget inbox()=>stack([button('새로고침',loadInbox,secondary:true),
+  Widget inbox()=>stack([_reloadButton(loadInbox),
     if(alerts.isEmpty)empty('알림이 없습니다.'),
-    for(final alert in alerts)ListTile(title:Text(alert.title),
-      leading:Icon(alert.read?Icons.notifications_none:Icons.notifications_active_outlined),
-      onTap:busy?null:()=>openAlert(alert))]);
+    if(alerts.isNotEmpty)_Group([for(final alert in alerts)ListTile(title:Text(alert.title),
+      leading:Icon(alert.read?Icons.notifications_none:Icons.notifications_active_outlined,color:alert.read?_Brand.muted:_Brand.blue),
+      onTap:busy?null:()=>openAlert(alert))])]);
 }

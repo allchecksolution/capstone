@@ -54,7 +54,8 @@ class _WorkActionsState extends State<_WorkActions> {
       description = TextEditingController(),
       diagnosis = TextEditingController(),
       cost = TextEditingController();
-  Map<String, Map<String, _WorkReportPhoto>> get photos => widget.photoDraft.photos;
+  Map<String, Map<String, _WorkReportPhoto>> get photos =>
+      widget.photoDraft.photos;
   final keys = <String, String>{};
   String cancellation = 'OTHER', error = '';
   String? reportProgress;
@@ -175,10 +176,7 @@ class _WorkActionsState extends State<_WorkActions> {
         diagnosisText.isEmpty ||
         amount == null ||
         amount < 0) {
-      throw const ServiceFailure(
-        400,
-        '작업 내용, 진단 결과, 원 단위 비용을 입력해 주세요.',
-      );
+      throw const ServiceFailure(400, '작업 내용, 진단 결과, 원 단위 비용을 입력해 주세요.');
     }
     if (photos['BEFORE']!.length < _minimumBeforePhotos ||
         photos['AFTER']!.length < _minimumAfterPhotos) {
@@ -211,7 +209,8 @@ class _WorkActionsState extends State<_WorkActions> {
             'filename': photo.file.name,
             'requestId': photoDraft.uploadKeys.putIfAbsent(entry.key, uid),
           });
-          id = photoDraft.uploadedPhotoIds[entry.key] = result['photoFileId'] as String;
+          id = photoDraft.uploadedPhotoIds[entry.key] =
+              result['photoFileId'] as String;
         }
         ids[phase]!.add(id);
         processed++;
@@ -280,17 +279,35 @@ class _WorkActionsState extends State<_WorkActions> {
       onPressed: busy || selected.length == _maximumReportPhotos
           ? null
           : () => addPhotos(phase),
-      child: Text(
-        '작업 ${phase == 'BEFORE' ? '전' : '후'} 사진 여러 장 선택 (${selected.length}/$_maximumReportPhotos)',
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(Icons.add_a_photo_outlined, size: 20),
+          const SizedBox(width: _Space.sm),
+          Flexible(
+            child: Text(
+              '작업 ${phase == 'BEFORE' ? '전' : '후'} 사진 여러 장 선택 (${selected.length}/$_maximumReportPhotos)',
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ],
       ),
     );
     for (final entry in selected.entries) {
       yield ListTile(
+        tileColor: _Brand.mist,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(_Corner.control)),
+        ),
+        contentPadding: const EdgeInsets.only(left: 14, right: _Space.xs),
+        leading: const Icon(Icons.image_outlined, color: _Brand.blue),
         title: Text(entry.value.file.name),
         trailing: IconButton(
           icon: const Icon(Icons.close),
           tooltip: '사진 제외',
-          onPressed: busy ? null : () => setState(() => selected.remove(entry.key)),
+          onPressed: busy
+              ? null
+              : () => setState(() => selected.remove(entry.key)),
         ),
       );
     }
@@ -312,117 +329,155 @@ class _WorkActionsState extends State<_WorkActions> {
       'ARRIVED': 'IN_PROGRESS',
       'REVISIT_REQUIRED': 'EN_ROUTE',
     }[status];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (arrived) ...[
-          const Text(
-            '현장 사진을 ${_minimumBeforePhotos}장 이상 첨부하면 작업을 시작할 수 있습니다. '
-            '첨부한 사진은 보고서의 작업 전 사진에 포함됩니다.',
-          ),
-          ...photoSelection('BEFORE'),
-        ],
-        if (canTransition && next != null)
-          FilledButton(
-            onPressed: busy || needsPhotos
-                ? null
-                : () => command('work/transition', {'targetStatus': next}),
-            child: Text('${_ConnectedWorkflowState._workStatus(next)} 단계로 이동'),
-          ),
-        if (widget.work['canSubmitReport'] == true) ...[
-          const Text(
-            '$_reportPhotoRequirements 선택한 사진은 보고서 제출 시 한 번에 업로드됩니다.',
-          ),
-          for (final phase in photos.keys) ...photoSelection(phase),
-          input(description, '작업 내용'),
-          input(diagnosis, '진단 결과'),
-          input(cost, '작업 비용(원)', number: true),
-          FilledButton(
-            onPressed: busy ? null : submitReport,
-            child: const Text('보고서 제출 · 작업 완료 단계로 이동'),
-          ),
-          if (reportProgress case final progress?) ...[
-            const LinearProgressIndicator(),
-            Text(progress),
+    final hint = Theme.of(context).textTheme.bodySmall;
+    return _gapped(gap: _Space.lg, [
+      if (arrived)
+        _Panel(
+          title: '작업 전 사진',
+          children: [
+            Text(
+              '현장 사진을 ${_minimumBeforePhotos}장 이상 첨부하면 작업을 시작할 수 있습니다. '
+              '첨부한 사진은 보고서의 작업 전 사진에 포함됩니다.',
+              style: hint,
+            ),
+            ...photoSelection('BEFORE'),
           ],
-        ],
-        if (canTransition)
+        ),
+      if (canTransition && next != null)
+        FilledButton(
+          onPressed: busy || needsPhotos
+              ? null
+              : () => command('work/transition', {'targetStatus': next}),
+          child: Text('${_ConnectedWorkflowState._workStatus(next)} 단계로 이동'),
+        ),
+      if (widget.work['canSubmitReport'] == true)
+        _Panel(
+          title: '보고서 작성',
+          gap: 14,
+          children: [
+            Text(
+              '$_reportPhotoRequirements 선택한 사진은 보고서 제출 시 한 번에 업로드됩니다.',
+              style: hint,
+            ),
+            for (final phase in photos.keys) ...photoSelection(phase),
+            const Divider(height: _Space.sm),
+            input(description, '작업 내용'),
+            input(diagnosis, '진단 결과'),
+            input(cost, '작업 비용(원)', number: true),
+            FilledButton(
+              onPressed: busy ? null : submitReport,
+              child: const Text(
+                '보고서 제출 · 작업 완료 단계로 이동',
+                textAlign: TextAlign.center,
+              ),
+            ),
+            if (reportProgress case final progress?) ...[
+              const LinearProgressIndicator(),
+              Text(progress, style: hint),
+            ],
+          ],
+        ),
+      if (canTransition)
+        _Group([
           ExpansionTile(
             title: const Text('작업 취소'),
-            children: [
-              DropdownButton<String>(
-                value: cancellation,
-                items: [
-                  for (final e in {
-                    'OTHER': '기타',
-                    'SCHEDULE_CONFLICT': '일정 충돌',
-                    'EQUIPMENT_UNAVAILABLE': '장비 문제',
-                    'TRAVEL_ISSUE': '이동 문제',
-                    'CUSTOMER_UNREACHABLE': '고객 연락 불가',
-                  }.entries)
-                    DropdownMenuItem(value: e.key, child: Text(e.value)),
-                ],
-                onChanged: busy
-                    ? null
-                    : (v) => setState(() => cancellation = v!),
-              ),
-              input(cancelReason, '취소 사유'),
-              OutlinedButton(
-                onPressed: busy
-                    ? null
-                    : () {
-                        if (cancelReason.text.trim().isEmpty) {
-                          setState(() => error = '취소 사유를 입력해 주세요.');
-                          return;
-                        }
-                        command('work/cancel', {
-                          'reasonCode': cancellation,
-                          'reasonDetail': cancelReason.text.trim(),
-                        });
-                      },
-                child: const Text('작업 취소 확정'),
-              ),
-            ],
-          ),
-        if (canTransition && status == 'IN_PROGRESS')
-          ExpansionTile(
-            title: const Text('재방문 필요 (선택)'),
-            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            childrenPadding: _ConnectedWorkflowState._expandedPadding,
             expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              input(revisitReason, '재방문 사유', onChanged: (_) => setState(() {})),
-              const SizedBox(height: 8),
-              OutlinedButton(
-                onPressed: busy || revisitReason.text.trim().isEmpty
-                    ? null
-                    : () => run(() async {
-                        await sendCommand('work/transition', {
-                          'targetStatus': 'REVISIT_REQUIRED',
-                          'reason': revisitReason.text.trim(),
-                        });
-                        if (mounted) revisitReason.clear();
-                      }),
-                child: const Text('재방문 필요 단계로 이동'),
-              ),
+              _gapped(gap: 14, [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: _Brand.lineStrong),
+                    borderRadius: BorderRadius.circular(_Corner.control),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      isExpanded: true,
+                      value: cancellation,
+                      items: [
+                        for (final e in {
+                          'OTHER': '기타',
+                          'SCHEDULE_CONFLICT': '일정 충돌',
+                          'EQUIPMENT_UNAVAILABLE': '장비 문제',
+                          'TRAVEL_ISSUE': '이동 문제',
+                          'CUSTOMER_UNREACHABLE': '고객 연락 불가',
+                        }.entries)
+                          DropdownMenuItem(value: e.key, child: Text(e.value)),
+                      ],
+                      onChanged: busy
+                          ? null
+                          : (v) => setState(() => cancellation = v!),
+                    ),
+                  ),
+                ),
+                input(cancelReason, '취소 사유'),
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _Brand.danger,
+                  ),
+                  onPressed: busy
+                      ? null
+                      : () {
+                          if (cancelReason.text.trim().isEmpty) {
+                            setState(() => error = '취소 사유를 입력해 주세요.');
+                            return;
+                          }
+                          command('work/cancel', {
+                            'reasonCode': cancellation,
+                            'reasonDetail': cancelReason.text.trim(),
+                          });
+                        },
+                  child: const Text('작업 취소 확정'),
+                ),
+              ]),
             ],
           ),
-        if (canTransition && status == 'REVISIT_REQUIRED') ...[
-          OutlinedButton(
-            onPressed: busy ? null : () => chooseRevisitTime(plannedRevisit),
-            child: Text(plannedRevisit == null ? '재방문 일정 등록' : '재방문 일정 변경'),
+        ]),
+      if (canTransition && status == 'IN_PROGRESS')
+        _Group([
+          ExpansionTile(
+            title: const Text('재방문 필요 (선택)'),
+            childrenPadding: _ConnectedWorkflowState._expandedPadding,
+            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _gapped(gap: 14, [
+                input(
+                  revisitReason,
+                  '재방문 사유',
+                  onChanged: (_) => setState(() {}),
+                ),
+                OutlinedButton(
+                  onPressed: busy || revisitReason.text.trim().isEmpty
+                      ? null
+                      : () => run(() async {
+                          await sendCommand('work/transition', {
+                            'targetStatus': 'REVISIT_REQUIRED',
+                            'reason': revisitReason.text.trim(),
+                          });
+                          if (mounted) revisitReason.clear();
+                        }),
+                  child: const Text('재방문 필요 단계로 이동'),
+                ),
+              ]),
+            ],
           ),
-          if (plannedRevisit != null)
-            TextButton(
-              onPressed: busy
-                  ? null
-                  : () => command('work/revisit-plan', {
-                      'plannedRevisitAt': null,
-                    }),
-              child: const Text('재방문 일정 미정으로 변경'),
-            ),
-        ],
-        if (error.isNotEmpty) Text(error),
+        ]),
+      if (canTransition && status == 'REVISIT_REQUIRED') ...[
+        OutlinedButton(
+          onPressed: busy ? null : () => chooseRevisitTime(plannedRevisit),
+          child: Text(plannedRevisit == null ? '재방문 일정 등록' : '재방문 일정 변경'),
+        ),
+        if (plannedRevisit != null)
+          TextButton(
+            onPressed: busy
+                ? null
+                : () =>
+                      command('work/revisit-plan', {'plannedRevisitAt': null}),
+            child: const Text('재방문 일정 미정으로 변경'),
+          ),
       ],
-    );
+      if (error.isNotEmpty) _Notice(error, error: true),
+    ]);
   }
 }

@@ -78,8 +78,12 @@ extension _AdminAccountScreens on _WorkflowShellState {
           }),
           for (final account in records(result['items']))
             box([
-              heading(text(account, 'loginId')),
-              kv('계정 상태', account['enabled'] == true ? '활성' : '비활성'),
+              Row(
+                children: [
+                  Expanded(child: heading(text(account, 'loginId'))),
+                  pill(account['enabled'] == true ? '활성' : '비활성'),
+                ],
+              ),
               if (account['isBootstrapAdmin'] == true)
                 notice('최초 관리자 · 탈퇴 및 비활성화 불가')
               else if (account['enabled'] == true)
@@ -111,35 +115,30 @@ extension _AdminAccountScreens on _WorkflowShellState {
                   ],
                 ),
             ]),
-          Wrap(
-            spacing: 12,
-            children: [
-              if (adminAccountPage > 1)
-                button(
-                  '이전 페이지',
-                  () => refresh(() {
-                    adminAccountPage--;
-                    adminAccountRequest = null;
-                  }),
-                  secondary: true,
-                ),
-              Text('$adminAccountPage 페이지'),
-              if (adminAccountPage * 20 < (result['totalElements'] as int))
-                button(
-                  '다음 페이지',
-                  () => refresh(() {
-                    adminAccountPage++;
-                    adminAccountRequest = null;
-                  }),
-                  secondary: true,
-                ),
-            ],
+          _pager(
+            previous: adminAccountPage > 1
+                ? button(
+                    '이전 페이지',
+                    () => refresh(() {
+                      adminAccountPage--;
+                      adminAccountRequest = null;
+                    }),
+                    secondary: true,
+                  )
+                : null,
+            label: '$adminAccountPage 페이지',
+            next: adminAccountPage * 20 < (result['totalElements'] as int)
+                ? button(
+                    '다음 페이지',
+                    () => refresh(() {
+                      adminAccountPage++;
+                      adminAccountRequest = null;
+                    }),
+                    secondary: true,
+                  )
+                : null,
           ),
-          button(
-            '새로고침',
-            () => refresh(() => adminAccountRequest = null),
-            secondary: true,
-          ),
+          _reloadButton(() => refresh(() => adminAccountRequest = null)),
         ]);
       },
     );

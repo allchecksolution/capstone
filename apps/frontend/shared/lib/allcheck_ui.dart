@@ -44,6 +44,8 @@ part 'src/connected_workflow.dart';
 part 'src/work_actions.dart';
 part 'src/location.dart';
 part 'src/startup_logo.dart';
+part 'src/theme.dart';
+part 'src/components.dart';
 
 enum AppRole { admin, driver }
 const developmentAccessEnabled = kDebugMode &&
@@ -99,138 +101,9 @@ class AllcheckApp extends StatelessWidget {
     locale: const Locale('ko'),
     supportedLocales: const [Locale('ko'), Locale('en')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
-    builder: (context, child) {
-      final mediaQuery = MediaQuery.of(context);
-      return MediaQuery(
-        data: mediaQuery.copyWith(
-          textScaler: _AllcheckTextScaler(mediaQuery.textScaler),
-        ),
-        child: showStartupLogo
-            ? _StartupLogo(child: child!)
-            : child!,
-      );
-    },
-    theme: ThemeData(useMaterial3: true, colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff305bd6)),
-      fontFamily: 'NanumSquareRound',
-      package: 'allcheck_ui',
-      scaffoldBackgroundColor: Colors.white,
-      textTheme: const TextTheme(
-        displayLarge: _headingTextStyle,
-        displayMedium: _headingTextStyle,
-        displaySmall: _headingTextStyle,
-        headlineLarge: _headingTextStyle,
-        headlineMedium: _headingTextStyle,
-        headlineSmall: _headingTextStyle,
-        titleLarge: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
-        titleMedium: _headingTextStyle,
-        titleSmall: _bodyTextStyle,
-        bodyLarge: _bodyTextStyle,
-        bodyMedium: TextStyle(color: Color(0xff111d3d), fontWeight: FontWeight.w700),
-        bodySmall: _bodyTextStyle,
-        labelLarge: _bodyTextStyle,
-        labelMedium: _bodyTextStyle,
-        labelSmall: _bodyTextStyle,
-      ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: Colors.white,
-        foregroundColor: Color(0xff17264b),
-        surfaceTintColor: Colors.transparent,
-        shadowColor: _outlineShadowColor,
-        elevation: 0,
-        scrolledUnderElevation: 1,
-      ),
-      navigationBarTheme: const NavigationBarThemeData(
-        backgroundColor: Colors.white,
-        indicatorColor: Color(0xffe1ebff),
-        surfaceTintColor: Colors.transparent,
-        shadowColor: _outlineShadowColor,
-        elevation: 3,
-      ),
-      navigationRailTheme: const NavigationRailThemeData(
-        backgroundColor: Colors.white,
-        indicatorColor: Color(0xffe1ebff),
-      ),
-      inputDecorationTheme: const InputDecorationTheme(
-        filled: true,
-        fillColor: Color(0xfff7f8fa),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.all(Radius.circular(14)),
-          borderSide: BorderSide(color: Color(0xffe2e6ed)),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.all(Radius.circular(14)),
-          borderSide: BorderSide(color: Color(0xffe2e6ed)),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.all(Radius.circular(14)),
-          borderSide: BorderSide(color: Color(0xff305bd6), width: 2),
-        ),
-        contentPadding: EdgeInsets.all(14),
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          backgroundColor: Colors.white,
-          foregroundColor: const Color(0xff2348a3),
-          side: const BorderSide(color: Color(0xffdce4f0)),
-          shadowColor: _outlineShadowColor,
-        ).copyWith(
-          elevation: const WidgetStateProperty<double>.fromMap({
-            WidgetState.disabled: 0,
-            WidgetState.pressed: 0,
-            WidgetState.any: 0,
-          }),
-        ),
-      ),
-      chipTheme: const ChipThemeData(
-        backgroundColor: Color(0xfff4f6fb),
-        selectedColor: Color(0xffdce8ff),
-        side: BorderSide(color: Color(0xffe2e8f4)),
-        elevation: 0,
-        pressElevation: 0,
-        shadowColor: _outlineShadowColor,
-        selectedShadowColor: _outlineShadowColor,
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          minimumSize: const Size(0, 50),
-          backgroundColor: const Color(0xff305bd6),
-          foregroundColor: Colors.white,
-          shadowColor: const Color(0x55305bd6),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        ).copyWith(
-          elevation: WidgetStateProperty<double>.fromMap({
-            WidgetState.disabled: 0,
-            WidgetState.pressed: 1,
-            WidgetState.hovered: 2,
-            WidgetState.any: 0,
-          }),
-        ),
-      ),
-    ),
+    builder: (context, child) =>
+        showStartupLogo ? _StartupLogo(child: child!) : child!,
+    theme: _allcheckTheme(role),
     home: WorkflowShell(role: role, store: store, backend: backend, push: push, driverAuth: driverAuth, onKakaoAuthenticated: onKakaoAuthenticated, businessScanner: businessScanner),
   );
-}
-
-const _outlineShadowColor = Color(0x301d3570);
-const _headingTextStyle = TextStyle(fontWeight: FontWeight.w800);
-const _bodyTextStyle = TextStyle(fontWeight: FontWeight.w700);
-
-class _AllcheckTextScaler extends TextScaler {
-  const _AllcheckTextScaler(this.systemScaler);
-
-  final TextScaler systemScaler;
-  static const double _sizeMultiplier = 1.15;
-
-  @override
-  double scale(double fontSize) => systemScaler.scale(fontSize) * _sizeMultiplier;
-
-  @override
-  double get textScaleFactor => scale(14) / 14;
-
-  @override
-  bool operator ==(Object other) =>
-      other is _AllcheckTextScaler && other.systemScaler == systemScaler;
-
-  @override
-  int get hashCode => Object.hash(_AllcheckTextScaler, systemScaler);
 }

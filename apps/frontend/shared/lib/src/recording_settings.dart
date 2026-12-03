@@ -19,7 +19,8 @@ extension _RecordingCollectionScreens on _WorkflowShellState {
           signedIn &&
           !developmentSession &&
           !busy &&
-          backend != null && recordingOwnerKey != null) {
+          backend != null &&
+          recordingOwnerKey != null) {
         recordingSynchronizer ??= RecordingSynchronizer(
           queue: recordingQueue,
           journal: LocalRecordingJournal(),
@@ -111,45 +112,44 @@ extension _RecordingCollectionScreens on _WorkflowShellState {
           }),
           secondary: true,
         ),
-        if (!enabled)
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('기존 폴더의 녹음도 함께 수집'),
-            value: includeExistingRecordings,
+        _Group([
+          if (!enabled)
+            CheckboxListTile(
+              title: const Text('기존 폴더의 녹음도 함께 수집'),
+              value: includeExistingRecordings,
+              onChanged: busy
+                  ? null
+                  : (v) => refresh(() => includeExistingRecordings = v == true),
+            ),
+          SwitchListTile(
+            title: const Text('자동 수집 및 서버 전송'),
+            value: enabled,
+            subtitle: const Text(
+              '기록이 끝난 WAV를 수집합니다. 서버에 로그인된 상태에서 전송하며, 인증이 없으면 대기합니다.',
+            ),
             onChanged: busy
                 ? null
-                : (v) => refresh(() => includeExistingRecordings = v == true),
+                : (v) => platformTask(() async {
+                    final result = await recordingQueue.configure(
+                      enabled: v,
+                      includeExisting: includeExistingRecordings,
+                    );
+                    if (mounted) {
+                      refresh(() {
+                        recordingCollection = result;
+                        recordingUploadError = '';
+                      });
+                    }
+                  }),
           ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('자동 수집 및 서버 전송'),
-          value: enabled,
-          subtitle: const Text(
-            '기록이 끝난 WAV를 수집합니다. 서버에 로그인된 상태에서 전송하며, 인증이 없으면 대기합니다.',
-          ),
-          onChanged: busy
-              ? null
-              : (v) => platformTask(() async {
-                  final result = await recordingQueue.configure(
-                    enabled: v,
-                    includeExisting: includeExistingRecordings,
-                  );
-                  if (mounted) {
-                    refresh(() {
-                      recordingCollection = result;
-                      recordingUploadError = '';
-                    });
-                  }
-                }),
-        ),
+        ]),
         small(
           '앱 사용 중에는 약 10초마다 확인합니다. 앱이 백그라운드에 있거나 종료된 동안에는 Android 예약 작업으로 확인하며, 배터리 정책에 따라 지연될 수 있습니다. 전송은 인증된 앱을 열면 재개합니다.',
         ),
         small(
           '수집된 목록은 앱을 다시 열어도 유지됩니다. 전송 전까지 원본 파일을 폴더에 남겨 주세요. 자동 전송은 파일당 64MB 이하의 완성된 RIFF/RIFX WAV를 지원합니다.',
         ),
-        if (developmentSession ||
-            recordingOwnerKey == null)
+        if (developmentSession || recordingOwnerKey == null)
           notice('현재는 기기에서 녹음을 수집하고 대기합니다. 관리자 서버 로그인이 연결되면 자동 전송할 수 있습니다.'),
         if (text(recordingCollection, 'error').isNotEmpty)
           notice(text(recordingCollection, 'error'), error: true),
@@ -163,16 +163,12 @@ extension _RecordingCollectionScreens on _WorkflowShellState {
         ),
         for (final item in items.take(30))
           box([
-            Text(
-              text(item, 'name'),
-              style: _bodyTextStyle,
-            ),
+            Text(text(item, 'name'), style: type.titleSmall),
             small(
               '${((item['sizeBytes'] as num? ?? 0) / 1024).toStringAsFixed(1)} KB · ${recordingItemStatus(item)}',
             ),
             if (recordingSynchronizer?.failures[text(item, 'sourceId')]
-                case final Json failure
-                when item['uploaded'] != true)
+                case final Json failure when item['uploaded'] != true)
               small('실패 사유: ${text(failure, 'message')}'),
           ]),
         if (items.length > 30) small('최근 수집 30개를 표시합니다. 나머지 파일도 순서대로 전송합니다.'),
